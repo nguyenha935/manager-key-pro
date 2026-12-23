@@ -75,16 +75,17 @@ jobs:
       fail-fast: false
       matrix:
         # Thư viện c-shared cần cgo của đúng nền tảng đích. macos-latest là máy
-        # arm64; clang của nó dựng luôn bản Intel bằng -arch x86_64.
+        # arm64; clang của nó dựng luôn bản Intel, nên cả hai bản đi chung một job:
+        # GitHub hay thiếu máy macOS và huỷ job chờ quá 15 phút. Bị huỷ thì chạy lại
+        # riêng job ấy bằng `gh run rerun <mã lượt> --failed`.
         #
         # thu: chạy go test trên chính nền tảng ấy trước khi đóng gói. linux/amd64
         # đã chạy ở check.yml; bản Intel của macOS không chạy được trên máy arm64.
         include:
-          - { goos: linux, goarch: amd64, runner: ubuntu-latest, cc: gcc, thu: false }
-          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm, cc: gcc, thu: true }
-          - { goos: darwin, goarch: arm64, runner: macos-latest, cc: clang -arch arm64, thu: true }
-          - { goos: darwin, goarch: amd64, runner: macos-latest, cc: clang -arch x86_64, thu: false }
-          - { goos: windows, goarch: amd64, runner: windows-latest, cc: gcc, thu: true }
+          - { goos: linux, goarch: amd64, runner: ubuntu-latest, thu: false }
+          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm, thu: true }
+          - { goos: darwin, goarch: arm64 amd64, runner: macos-latest, thu: true }
+          - { goos: windows, goarch: amd64, runner: windows-latest, thu: true }
     runs-on: ${{ matrix.runner }}
     # Trần BẮT BUỘC: thiếu nó, một runner không tồn tại tốn 24 giờ mới báo.
     timeout-minutes: 30
@@ -119,9 +120,15 @@ jobs:
       # Tên tệp và bố cục zip là hợp đồng với trình cài plugin của CPA, nên nằm
       # trong một kịch bản chạy tay được chứ không nằm rải trong tệp này.
       - name: Dựng và đóng gói
-        env:
-          CC: ${{ matrix.cc }}
-        run: python3 scripts/dong-goi "${{ matrix.goos }}" "${{ matrix.goarch }}" dist
+        run: |
+          for arch in ${{ matrix.goarch }}; do
+            case "${{ matrix.goos }}/$arch" in
+              darwin/arm64) export CC="clang -arch arm64" ;;
+              darwin/amd64) export CC="clang -arch x86_64" ;;
+              *) export CC=gcc ;;
+            esac
+            python3 scripts/dong-goi "${{ matrix.goos }}" "$arch" dist
+          done
 
       - name: Tải tài sản lên bản nháp
         if: env.RELEASE_TAG != ''

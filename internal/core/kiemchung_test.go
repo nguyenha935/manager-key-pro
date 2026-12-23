@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,11 @@ import (
 // LỖI và mã thoát có bằng 0 không.
 func (h *harness) kiểmChứng() (lỗi []string, đạt bool) {
 	h.t.Helper()
+	// Kịch bản vận hành của máy chủ Linux, mở một tiến trình cho mỗi câu hỏi. Trên Windows
+	// ba lượt chạy mất hơn một phút, và đồng hồ canh treo của harness giết cả gói.
+	if runtime.GOOS == "windows" {
+		h.t.Skip("verify-prod không chạy trên Windows")
+	}
 	var đường string
 	if err := h.db.SQL().QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&đường); err != nil {
 		h.t.Fatal(err)
