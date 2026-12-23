@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// SỔ settings.set NÓI KHOÁ NÀO ĐÃ ĐỔI (Cậu yêu cầu 2026-10-06).
+// SỔ settings.set NÓI KHOÁ NÀO ĐÃ ĐỔI (người vận hành yêu cầu 2026-10-06).
 //
 // Bản trước ghi mỗi "POST /settings": đo trên bản thật thì sáu dòng sổ không
 // dòng nào nói được cờ chỉ nhận người có mã giới thiệu bật lúc nào.

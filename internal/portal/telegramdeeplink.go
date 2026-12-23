@@ -18,7 +18,7 @@ package portal
 // đăng ký, còn vé xin từ trang Tài khoản thì gắn mã ấy vào tài khoản đang đăng
 // nhập. Bản trước còn có Telegram Login Widget: một đường thứ hai đòi số điện
 // thoại và mã xác nhận trên trình duyệt, cần đăng ký tên miền với BotFather,
-// và trang Đăng ký chỉ có đường ấy. Cậu chốt 2026-10-04 bỏ hẳn.
+// và trang Đăng ký chỉ có đường ấy. Người vận hành chốt 2026-10-04 bỏ hẳn.
 //
 // NONCE GIỮ TRONG BỘ NHỚ, không trong tệp dữ liệu. Nó sống vài phút và không
 // phải dữ liệu cần bền: đánh đổi là một lần deploy giữa lúc đăng nhập làm người

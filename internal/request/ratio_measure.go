@@ -98,7 +98,7 @@ type ratioSample struct {
 // (tokens.ExpectedConvention: định dạng trình khách trước, nhà cung cấp sau).
 //
 // KHOÁ KHÔNG ĐỦ MẪU GIỮ SỐ ĐO CỦA LẦN TRƯỚC. Bản đo dựng lại từ đầu mỗi lần
-// khởi động, trên chính các dòng chốt đang có, nên xoá lịch sử (Cậu chốt xoá
+// khởi động, trên chính các dòng chốt đang có, nên xoá lịch sử (người vận hành chốt xoá
 // log cũ ngày 2026-09-26) làm lần đo sau chỉ còn vài dòng, và bản trước sẽ ghi
 // đè bộ tỷ lệ đo trên hơn hai vạn dòng bằng hằng số mặc định. Không đủ mẫu là
 // không có thông tin mới, không phải thông tin rằng số cũ sai. Khoá nào lần này

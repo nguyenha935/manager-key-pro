@@ -41,7 +41,7 @@ func TestRequestDaiChotTheoBacGia(t *testing.T) {
 		h.admit(c.id, true, `{}`)
 		h.picked(c.id, "claude:oauth:abc")
 		h.chunk(c.id, 0, frameStart(c.vao, c.dem))
-		h.chunk(c.id, 1, frameText("chào Cậu"))
+		h.chunk(c.id, 1, frameText("chào bạn"))
 		h.chunk(c.id, 2, frameDelta(200))
 		h.chunk(c.id, 3, frameStop)
 

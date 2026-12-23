@@ -116,7 +116,7 @@
 
   // hanDung là dòng HẠN DÙNG của một gói, ở đầu thẻ. Bản trước không có dòng
   // này: thẻ chỉ ghi chu kỳ đặt lại ("Hạn mức 1 ngày"), nên không chỗ nào nói
-  // gói dùng tới bao giờ (Cậu báo 2026-10-05). Có giờ phút vì gói vài ngày hết
+  // gói dùng tới bao giờ (người vận hành báo 2026-10-05). Có giờ phút vì gói vài ngày hết
   // hạn đúng giờ đã mua, không phải cuối ngày.
   function hanDung(p) {
     var vu = Number(p.valid_until || 0);

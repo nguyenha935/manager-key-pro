@@ -18,7 +18,7 @@ import (
 //
 // Cửa ấy còn đặt ngược về thứ tự: người vận hành đặt trần phần trăm DỰA VÀO
 // con số hạn mức, nên đòi có trần trước khi dò là đòi một thứ chỉ có sau khi
-// dò. Cậu chốt rõ: cài đặt xong thì hiện hạn mức một lần, rồi mới tự dò lại.
+// dò. Người vận hành chốt rõ: cài đặt xong thì hiện hạn mức một lần, rồi mới tự dò lại.
 //
 // Thay cửa ấy bằng hai thứ khác, và cả hai đều đã có sẵn:
 //   - anyDue: sàn ba mươi giây, mốc làm mới của nhà cung cấp và tuổi của con số,

@@ -28,7 +28,7 @@ import (
 // được: chúng được hoàn nguyên phần giữ chỗ và nói rõ lý do.
 //
 // KHÔNG thu chiều vào của lượt gọi đã xử lý như request hoàn nguyên thường:
-// request bị cắt vì tiến trình dừng là lỗi của hệ thống (Cậu chốt ngày
+// request bị cắt vì tiến trình dừng là lỗi của hệ thống (người vận hành chốt ngày
 // 2026-09-25). Cùng luật với lượt chốt trong lúc tắt, xem restartCut.
 //
 // Bản trước có hai vòng quét chạy suốt vòng đời tiến trình, một trong hai nằm

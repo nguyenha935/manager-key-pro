@@ -39,7 +39,7 @@ func TestTuyenCauHinhCongKhaiNoiDungCuaDangMo(t *testing.T) {
 	}
 
 	// NÚT TELEGRAM CHỈ HIỆN KHI BOT ĐÃ NỐI. Có token và tên bot thôi chưa đủ:
-	// đó đúng là cấu hình máy thật lúc Cậu báo lỗi 2026-10-04, trang hiện nút
+	// đó đúng là cấu hình máy thật lúc người vận hành báo lỗi 2026-10-04, trang hiện nút
 	// mà không gì nhận /start. Phần bot đã nối thì nút hiện nằm ở
 	// TestBotDatWebhookVeDungTrang.
 	h.set("telegram_bot_username", "con_bot")

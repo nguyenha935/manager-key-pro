@@ -10,7 +10,7 @@ import (
 )
 
 // SỬA GÓI: chỉ đổi phần trưng bày thì lưu tại chỗ; đổi nội dung thì sinh gói
-// mới và gói cũ ngừng bán (Cậu chốt 2026-10-05). Máy chủ tự so để quyết, nên
+// mới và gói cũ ngừng bán (người vận hành chốt 2026-10-05). Máy chủ tự so để quyết, nên
 // bộ kiểm canh ở tầng tuyến, nơi quyết định ấy được đưa ra.
 
 type góiTrảVề struct {
@@ -103,7 +103,7 @@ func TestSuaGoiTaiChoKhongSinhGoiMoi(t *testing.T) {
 	}
 }
 
-// TestDoiHanDungGoiChuKyQuaTuyen: đúng thao tác Cậu làm ngày 2026-10-05 — dời
+// TestDoiHanDungGoiChuKyQuaTuyen: đúng thao tác người vận hành làm ngày 2026-10-05 — dời
 // hạn một gói đặt lại theo chu kỳ — trước đây trả "không tìm thấy".
 func TestDoiHanDungGoiChuKyQuaTuyen(t *testing.T) {
 	app := newTestApp(t)

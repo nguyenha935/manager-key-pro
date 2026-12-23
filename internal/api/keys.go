@@ -166,7 +166,7 @@ type keyInput struct {
 
 	// Attach là phần gắn gói, đi CÙNG lời gọi tạo key.
 	//
-	// Bắt buộc ở đường tạo key, và đó là luật Cậu chốt: user không tạo được
+	// Bắt buộc ở đường tạo key, và đó là luật người vận hành chốt: user không tạo được
 	// key, nên gói là điều kiện tiên quyết để có key. Bản trước trang quản trị
 	// gọi hai tuyến rời nhau rồi chỉ hiện một câu nhắc khi việc thứ hai hỏng,
 	// nên một key trắng nằm lại trong danh sách — và trạng thái ấy còn được
@@ -213,7 +213,7 @@ func keysCreate(a *App, c *Ctx) (any, error) {
 	}
 	// GÓI LÀ ĐIỀU KIỆN TIÊN QUYẾT ĐỂ CÓ KEY.
 	//
-	// Luật Cậu chốt: user không tạo được key, nên mọi key đều ra đời cùng một
+	// Luật người vận hành chốt: user không tạo được key, nên mọi key đều ra đời cùng một
 	// gói. Đường quản trị cũng phải theo, nếu không nó là cái cửa hậu duy nhất
 	// sinh ra key trắng — và trạng thái ấy đã xảy ra đủ nhiều để có tên sẵn
 	// trong mã (StateNoPackage).

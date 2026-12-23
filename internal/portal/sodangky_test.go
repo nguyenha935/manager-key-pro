@@ -81,7 +81,7 @@ func TestDuongXacThucGhiSoThaoTac(t *testing.T) {
 
 // TestChiNhanNguoiDuocMoiLaMotCaiDat: mặc định TẮT, bật thì đòi mã hợp lệ.
 //
-// Cậu chốt 2026-09-20: đây là một công tắc trong cài đặt, không phải hành vi
+// Người vận hành chốt 2026-09-20: đây là một công tắc trong cài đặt, không phải hành vi
 // mặc định - mở đăng ký tự do vẫn là lựa chọn của người vận hành.
 func TestChiNhanNguoiDuocMoiLaMotCaiDat(t *testing.T) {
 	h := newHarness(t)

@@ -254,7 +254,7 @@ func (s *Server) routes() *http.ServeMux {
 	// Nút Telegram: xin vé là một lượt đăng nhập nên chịu trần của nhóm xác
 	// thực. Lượt hỏi "xong chưa" có nhóm đếm RIÊNG: trang hỏi mỗi hai giây, nên
 	// chung xô 10 lượt một phút với đăng nhập thì tới giây thứ 20 lượt hỏi bị
-	// chặn, trang thôi chờ và hiện một thông báo 5 giây rồi tắt - đúng lỗi Cậu
+	// chặn, trang thôi chờ và hiện một thông báo 5 giây rồi tắt - đúng lỗi người vận hành
 	// báo 2026-10-04.
 	mux.HandleFunc("POST /auth/telegram/start", s.chặnXácThực(s.telegramStart))
 	mux.HandleFunc("GET /auth/telegram/poll", s.chặnNhóm("tg-poll", settingTelegramPollRPM,

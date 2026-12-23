@@ -280,7 +280,7 @@ func TestGanGoiVaoKeyMaMaGoiKhongTraDuocBiTuChoi(t *testing.T) {
 	}
 }
 
-// TestTaoKeyPhaiKemGoi canh luật Cậu chốt: user không tạo được key, nên gói là
+// TestTaoKeyPhaiKemGoi canh luật người vận hành chốt: user không tạo được key, nên gói là
 // điều kiện tiên quyết để có key. Đường quản trị cũng phải theo, nếu không nó
 // là cái cửa hậu DUY NHẤT sinh ra key trắng.
 //

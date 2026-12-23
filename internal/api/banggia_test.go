@@ -164,7 +164,7 @@ func TestDanhSachCredentialChiCoCredentialDangCo(t *testing.T) {
 	}
 }
 
-// TestBangGiaGiuGiaGocCuaModel canh luật Cậu chốt: một model đi qua nhiều
+// TestBangGiaGiuGiaGocCuaModel canh luật người vận hành chốt: một model đi qua nhiều
 // credential, nên bảng giá của model KHÔNG nhân hệ số của nhà cung cấp hay
 // credential nào. Hệ số chỉ nhân vào lượt đi qua đúng đối tượng mang nó.
 // Cột nhà cung cấp vẫn phải dùng cùng tên với hệ số và dòng chốt.

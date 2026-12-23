@@ -279,7 +279,7 @@ func TestMuaGoiHongOBuocGanThiKhongDongGi(t *testing.T) {
 	chưaMuaGì(t, h, userID, 0)
 }
 
-// TestGoiGieoTronBoPresetVaoKeyMoi canh mục tiêu Cậu chốt: user không tạo được
+// TestGoiGieoTronBoPresetVaoKeyMoi canh mục tiêu người vận hành chốt: user không tạo được
 // key, nên GÓI là nơi đặt sẵn mọi quyền hạn mà admin vốn cài tay cho từng key.
 //
 // Bản trước chỉ chép model và rpm, nên một gói khai chế độ log hay cách gán

@@ -1,8 +1,8 @@
 // Cổng hành vi: bảng model (mỗi hàng tên model + bí danh, kiểu CPA) và danh
 // sách tick của form nguồn Decision luôn khớp nhau.
 //
-// Ngày 2026-11-24 Cậu sửa chữ trong ô Model mà dòng tương ứng ở danh sách vẫn
-// tick; cùng ngày Cậu không đặt được bí danh vì ô chữ đòi cú pháp "tên = bí
+// Ngày 2026-11-24 người vận hành sửa chữ trong ô Model mà dòng tương ứng ở danh sách vẫn
+// tick; cùng ngày người vận hành không đặt được bí danh vì ô chữ đòi cú pháp "tên = bí
 // danh" không ai tìm ra, nên ô chữ được thay bằng bảng. Cổng này chạy THẬT các
 // hàm cắt ra từ trang (modelRows, modelPick, soSyncTicks, modelRowsInput) trên
 // một DOM giả, và soi chỗ gắn chúng vào nhau.

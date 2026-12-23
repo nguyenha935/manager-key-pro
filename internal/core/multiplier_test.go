@@ -49,7 +49,7 @@ func (h *harness) chayTronMot(requestID, authID string) {
 	h.admit(requestID, true, `{}`)
 	h.picked(requestID, authID)
 	h.chunk(requestID, 0, frameStart(1000, 0))
-	h.chunk(requestID, 1, frameText("chào Cậu"))
+	h.chunk(requestID, 1, frameText("chào bạn"))
 	h.chunk(requestID, 2, frameDelta(200))
 	h.chunk(requestID, 3, frameStop)
 }

@@ -6,7 +6,7 @@ package portal
 // token" chuyển lệnh /start về tuyến /webhook/telegram-login. Không có con bot
 // nào làm việc ấy: đo 2026-10-04, không tệp nào ngoài kho nhắc tới tuyến đó,
 // 0 trong 7 tài khoản gắn được Telegram, và lệnh /start người vận hành gửi
-// không tới đâu. Cậu chốt cùng ngày: plugin giữ con bot này độc quyền.
+// không tới đâu. Người vận hành chốt cùng ngày: plugin giữ con bot này độc quyền.
 //
 // Webhook thay vì getUpdates: tin tới ngay khi người dùng bấm Start, không có
 // vòng hỏi chạy suốt đời plugin, và đường dẫn của trang vốn đã ra internet qua

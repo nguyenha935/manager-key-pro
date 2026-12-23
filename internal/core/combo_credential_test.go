@@ -34,7 +34,7 @@ func (h *harness) chuẩnBịRelay() {
 func (h *harness) chạyKhungDịch(requestID string) {
 	h.t.Helper()
 	h.chunk(requestID, 0, frameStart(1000, 0))
-	h.chunk(requestID, 1, frameText("chào Cậu"))
+	h.chunk(requestID, 1, frameText("chào bạn"))
 	h.chunk(requestID, 2, frameCuốiDịch)
 	h.chunk(requestID, 3, frameStop)
 }

@@ -38,7 +38,7 @@ type Prober interface {
 	NeedsOAuth() bool
 }
 
-// Cadence là loại chu kỳ của một bể hạn mức. Cậu chốt nguyên tắc: nhanh cho
+// Cadence là loại chu kỳ của một bể hạn mức. Người vận hành chốt nguyên tắc: nhanh cho
 // đúng, chậm cho an toàn.
 type Cadence string
 

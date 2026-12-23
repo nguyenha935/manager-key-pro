@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Danh tính Telegram của tài khoản đã gắn: tên hiện và @username, để trang quản
 -- lý và trang người dùng nói được "đây là ai" thay cho một con số. Không lưu ảnh
--- đại diện (Cậu chốt 2026-10-05). Username Telegram đổi được bất kỳ lúc nào, nên
+-- đại diện (người vận hành chốt 2026-10-05). Username Telegram đổi được bất kỳ lúc nào, nên
 -- hàng được ghi đè ở mỗi lần gắn hay đăng nhập, mỗi tin người ấy gửi bot, và
 -- lượt soát định kỳ hỏi lại Telegram. Một BẢNG riêng chứ không phải cột của
 -- users: thêm bảng không cần bậc lược đồ, nên bản cũ vẫn lùi về được.

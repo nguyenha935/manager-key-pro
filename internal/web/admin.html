@@ -1168,7 +1168,7 @@ let _pkgCache = [];
 let keysFilter = {q:'', state:''};
 const userNameOf = id => { const u = _usersCache.find(x => x.id === id); return u ? u.username : (id || '-'); };
 /* DANH TÍNH TELEGRAM của một tài khoản: @username (bấm mở Telegram) và tên hiện,
- * thay cho mã số mà trước đây không ai đọc ra là ai (Cậu báo 2026-10-05). Danh
+ * thay cho mã số mà trước đây không ai đọc ra là ai (người vận hành báo 2026-10-05). Danh
  * tính chưa có (vừa gắn, lượt soát chưa chạy) thì hiện mã số kèm nhãn. */
 function tgTay(u){
   if (!u || !u.telegram_id) return '';
@@ -1944,7 +1944,7 @@ async function deleteKey(id){
     }, true);
 }
 /* Gia hạn: dời hạn key, dời hạn dùng của từng gói, và nạp thêm vào từng dòng
- * hạn mức. Hạn key và hạn gói là HAI thứ (Cậu chốt 2026-10-05): bản trước dời
+ * hạn mức. Hạn key và hạn gói là HAI thứ (người vận hành chốt 2026-10-05): bản trước dời
  * hạn key là kéo hạn mọi gói trọn đời theo, còn gói đặt lại theo chu kỳ thì
  * không dời được chút nào. */
 async function renewKey(id){
@@ -2030,7 +2030,7 @@ async function renderKeyPage(){
    * Chỉ renderPricing nạp nó, nên ở trang chi tiết key _quotaRows luôn rỗng,
    * quotaOf() luôn trả rỗng, và ô hạn mức trong khối gán credential chưa bao
    * giờ vẽ được một thanh nào: nó luôn rơi xuống nhánh chữ dự phòng. Đống chữ
-   * ấy chính là thứ Cậu thấy. Một hàm vẽ đúng mà dữ liệu không tới thì vẫn là
+   * ấy chính là thứ người vận hành thấy. Một hàm vẽ đúng mà dữ liệu không tới thì vẫn là
    * một ô sai. */
   const [k, users, auths, models, prices, mults, quota, pkgs] = await Promise.all([
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
@@ -2180,7 +2180,7 @@ function replenishLine(lineID, unit){
 }
 /* Đọc ô TRƯỚC khi đóng hộp. closeDialog gỡ hộp khỏi trang, và bản trước đóng
  * trước rồi mới đọc, nên mọi lần bấm Nạp đều gửi amount null và nhận 500
- * (Cậu báo 2026-12-20). Số sai thì giữ hộp mở để sửa. */
+ * (người vận hành báo 2026-12-20). Số sai thì giữ hộp mở để sửa. */
 function replenishSave(lineID, unit){
   const raw = val('rl-amt').trim(), amount = quotaFromInput(raw, unit);
   if (!raw || !isFinite(amount) || amount === 0){ bad('Nhập số nạp thêm', 'Số phải khác 0.'); return; }
@@ -2189,7 +2189,7 @@ function replenishSave(lineID, unit){
 }
 /* Hạn dùng là của CẢ GÓI, nên nút nằm trên thẻ gói. Bản trước đặt "Dời hạn
  * dòng này" trên từng dòng và nó chỉ chạy với dòng trọn đời: bấm trên một gói
- * đặt lại theo chu kỳ trả "không tìm thấy" (Cậu báo 2026-10-05). Ô có giờ phút
+ * đặt lại theo chu kỳ trả "không tìm thấy" (người vận hành báo 2026-10-05). Ô có giờ phút
  * vì gói mua vài ngày hết hạn đúng giờ đã mua. */
 function planDeadline(keyID, groupID, validUntil){
   showDialog({ head:'Đổi hạn dùng gói', width: 420,
@@ -2860,7 +2860,7 @@ async function showPackageForm(id){
   const hop = showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
     /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Đổi NỘI DUNG
      * là TẠO GÓI MỚI rồi cho gói này ngừng bán; đổi phần trưng bày thì lưu tại
-     * chỗ (Cậu chốt 2026-10-05). Cảnh báo chỉ hiện khi thứ đang gõ thật sự đổi
+     * chỗ (người vận hành chốt 2026-10-05). Cảnh báo chỉ hiện khi thứ đang gõ thật sự đổi
      * nội dung, và nó đứng ngay trên nút chứ không nằm trong một hộp xác nhận
      * thứ hai. Máy chủ vẫn tự so để quyết (plans.SameOffer). */
     body: (p.id ? '<p class="note warn" id="pk-canhbao" style="margin-bottom:14px;display:none">Đổi giá, thời hạn, hạn mức, credential, model, rate limit hay preset của key là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>'
@@ -3138,7 +3138,7 @@ function cacheCell(value, from){
 }
 /* Hệ số hold mặc định đặt NGAY TẠI BẢNG GIÁ, cạnh đúng cột nó chi phối.
  *
- * Đây là chỗ Cậu chỉ ra: hệ số hold của từng model đều đặt được ở trang này,
+ * Đây là chỗ người vận hành chỉ ra: hệ số hold của từng model đều đặt được ở trang này,
  * mà chỗ đặt cho TẤT CẢ thì không có, nên bản trước đẻ ra một hệ số khác ở
  * trang Hệ thống rồi nhân chồng lên. Nay chỉ còn một con số, và nó là mặc định
  * cho mọi model không đặt riêng. */
@@ -3386,7 +3386,7 @@ function quotaVuongOAuth(a){
  *
  * Bản trước vẽ mọi bể bằng quotaCell, mỗi bể ba dòng kèm tên nguồn và mốc đọc.
  * Một credential antigravity có bốn bể, nên một hàng bảng thành mười hai dòng
- * chữ. Cậu chốt: một thanh duy nhất, không bày chữ.
+ * chữ. Người vận hành chốt: một thanh duy nhất, không bày chữ.
  *
  * BỂ NÀO ĐƯỢC CHỌN: bể đã dùng NHIỀU NHẤT, vì đó là bể chặn trước. Chọn bể
  * rộng nhất hay chọn bể đầu danh sách đều nói một credential sắp cạn là còn
@@ -5523,7 +5523,7 @@ function doRestore(){
 const boolSetting = v => ['1','true','yes','on'].includes(String(v||'').toLowerCase());
 function sysSettings(s, cổng){
   /* Trạng thái bot hỏi thẳng cổng đang chạy, không suy từ bảng cài đặt: có
-   * token và tên bot chưa có nghĩa là bot đã nối. Đó đúng là cấu hình lúc Cậu
+   * token và tên bot chưa có nghĩa là bot đã nối. Đó đúng là cấu hình lúc người vận hành
    * báo lỗi 2026-10-04 - đủ mọi ô mà không gì nhận /start. */
   const p = (cổng && cổng.portal) || null;
   const tgNoi = !p ? '' : p.telegram_ready
@@ -5554,7 +5554,7 @@ function sysSettings(s, cổng){
     + (tgNoi ? '<div class="f12"><span class="help" style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">'+tgNoi+'</span></div>' : '')
     /* KHỐI CHỈ DẪN NÀY TRẢ LỜI MỘT CÂU HỎI THẬT.
      *
-     * Cậu đọc màn hình này và hỏi "Secret webhook nạp ví là cái gì, cài đặt ra
+     * Người vận hành đọc màn hình này và hỏi "Secret webhook nạp ví là cái gì, cài đặt ra
      * làm sao". Cái tên nói đúng kỹ thuật mà không nói việc, và trang không hề
      * cho biết địa chỉ phải gọi, đơn vị số tiền, hay để trống thì sao.
      *

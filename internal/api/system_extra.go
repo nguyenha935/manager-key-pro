@@ -39,7 +39,7 @@ type renewPlan struct {
 // keysRenew gia hạn một key: dời hạn của chính key, dời hạn dùng của những gói
 // được chỉ đích danh, và nạp thêm cho những dòng được chỉ đích danh.
 //
-// HẠN KEY VÀ HẠN GÓI LÀ HAI THỨ (Cậu chốt 2026-10-05). Bản trước đặt hạn mọi
+// HẠN KEY VÀ HẠN GÓI LÀ HAI THỨ (người vận hành chốt 2026-10-05). Bản trước đặt hạn mọi
 // gói trọn đời bằng đúng hạn key mỗi lần dời hạn key, tức một gói mua 30 ngày
 // có thể bị kéo dài hay cắt ngắn theo một con số không phải của nó, còn gói
 // đặt lại theo chu kỳ thì không được dời chút nào.

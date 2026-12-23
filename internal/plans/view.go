@@ -230,7 +230,7 @@ func UnitLabel(dimension string) string {
 // kèm chữ chỉ nó là một hạn mức.
 //
 // Và nói rõ đó là NHỊP ĐẶT LẠI: "Hạn mức 1 ngày" đứng một mình đọc ra như gói
-// dùng được một ngày, trong khi thẻ gói không có chỗ nào ghi hạn dùng (Cậu báo
+// dùng được một ngày, trong khi thẻ gói không có chỗ nào ghi hạn dùng (người vận hành báo
 // 2026-10-05). "Mỗi" là chữ tách hai nghĩa đó.
 func PeriodLabel(hours int64) string {
 	switch {

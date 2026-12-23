@@ -517,7 +517,7 @@ func Reset(db *store.DB, keyPackageID, actor string) error {
 //
 // Theo GÓI chứ không theo dòng, và đó là chỗ bản trước sai: hạn dùng là của
 // gói, nhưng nút dời hạn nằm trên từng dòng và câu ghi chỉ khớp dòng trọn đời,
-// nên bấm trên một dòng đặt lại theo chu kỳ trả "không tìm thấy" (Cậu báo
+// nên bấm trên một dòng đặt lại theo chu kỳ trả "không tìm thấy" (người vận hành báo
 // 2026-10-05). Dời một dòng mà không dời các dòng cùng gói cũng để lại một
 // phép VÀ có hai hạn chót.
 //

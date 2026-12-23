@@ -232,7 +232,7 @@ func TestBotDatWebhookVeDungTrang(t *testing.T) {
 
 // TestBotChuaNoiThiNutAn: có token và tên bot mà bot chưa nối thì không có nút.
 //
-// Đây đúng là cấu hình máy thật lúc Cậu báo lỗi 2026-10-04: token, tên bot và
+// Đây đúng là cấu hình máy thật lúc người vận hành báo lỗi 2026-10-04: token, tên bot và
 // bí mật đều có, trang hiện nút, nhưng không gì nhận /start, nên người dùng bấm
 // Start rồi chờ tới hết hạn.
 func TestBotChuaNoiThiNutAn(t *testing.T) {
@@ -587,7 +587,7 @@ func TestGanTelegramPhienDoiThiChan(t *testing.T) {
 
 // TestHoiLaiKhongBiChanTranDangNhap: trang hỏi mỗi hai giây trong tối đa năm
 // phút. Bản trước đếm lượt hỏi chung xô 10 lượt một phút với đăng nhập, nên lượt
-// thứ mười bị chặn và trang thôi chờ - đúng lỗi Cậu báo 2026-10-04.
+// thứ mười bị chặn và trang thôi chờ - đúng lỗi người vận hành báo 2026-10-04.
 func TestHoiLaiKhongBiChanTranDangNhap(t *testing.T) {
 	h := newHarness(t)
 	bậtTelegram(t, h)

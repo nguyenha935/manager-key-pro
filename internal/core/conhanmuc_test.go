@@ -8,7 +8,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 )
 
-// CÒN HẠN MỨC THÌ CHO CHẠY (Cậu chốt 26/11/2026).
+// CÒN HẠN MỨC THÌ CHO CHẠY (người vận hành chốt 26/11/2026).
 //
 // Cổng nhận chỉ hỏi dòng còn chỗ hay không, không giữ trước theo ước tính. Lượt
 // đã nhận thì lúc chốt được tính trọn, kể cả khi vượt trần; lượt kế mới bị chặn.

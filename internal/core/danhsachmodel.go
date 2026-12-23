@@ -389,7 +389,7 @@ func gộpỨngViên(cpaCreds []catalog.SourceCred, ownCands []extraprov.OwnCand
 //
 // KHÔNG xét gì tạm thời: hạn mức đang hết, trần trên nguồn, credential đang
 // cooldown hay vừa lỗi 503. Những thứ ấy gọi lại là qua; để model biến mất vì
-// chúng là sai (Cậu chốt 2026-11-26). Rpm cũng không xét.
+// chúng là sai (người vận hành chốt 2026-11-26). Rpm cũng không xét.
 //
 // Model CPA chưa có bằng chứng nguồn nào (chưa ai gọi, bản đồ chưa có) thì xét
 // bằng nhà cung cấp ghi trong host_models; nguồn riêng MKP luôn giải trực tiếp

@@ -8,7 +8,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 )
 
-// CẤU HÌNH HOA HỒNG CỦA BẢN TRƯỚC (Cậu yêu cầu 2026-10-06).
+// CẤU HÌNH HOA HỒNG CỦA BẢN TRƯỚC (người vận hành yêu cầu 2026-10-06).
 //
 // Bản thật mang chế độ percent, tầng [10,3,1] dưới tên khoá của bản v0.2.0, còn
 // mã đọc tên dấu chấm, nên hoa hồng bị coi là tắt.

@@ -79,7 +79,7 @@ func TestHaiRequestSongSongLuotVeDungRequestChotTruoc(t *testing.T) {
 
 	// r-sau chốt. Nó phải nhận đúng lượt ấy.
 	h.chunk("r-sau", 0, frameStart(1000, 0))
-	h.chunk("r-sau", 1, frameText("chào Cậu"))
+	h.chunk("r-sau", 1, frameText("chào bạn"))
 	h.chunk("r-sau", 2, frameDelta(200))
 	h.chunk("r-sau", 3, frameStop)
 

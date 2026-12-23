@@ -5,7 +5,7 @@
 VÌ SAO TỆP NÀY TỒN TẠI. CLI `sqlite3` không còn trên máy này: lệnh
 `apt-get autoremove -y --purge` lúc 11:08:44 ngày 2026-09-19 dọn nó theo cùng
 đợt xoá CloudPanel (nhật ký apt ghi rõ `sqlite3:amd64 (3.45.1-1ubuntu2.7)`),
-trong khi `libsqlite3-0` vẫn còn. Luật của Cậu là hệ thống gọn nhẹ sạch, không
+trong khi `libsqlite3-0` vẫn còn. Luật của người vận hành là hệ thống gọn nhẹ sạch, không
 cài thêm gói, nên ba kịch bản gate chuyển sang module `sqlite3` của python3 -
 nó nằm trong chính bản python của hệ, không phải một gói mới.
 

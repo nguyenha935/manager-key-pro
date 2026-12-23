@@ -544,7 +544,7 @@ func dedupeRows(rows []BaseRow) []BaseRow {
 //
 // Trong số đó, hàng của NHÀ PHÁT HÀNH thắng: đó là giá niêm yết, và cổng quốc tế
 // của họ đứng trước cổng nội địa. Không có thì
-// lấy TRUNG VỊ từng ô giá trên mọi nhà cung cấp (Cậu chốt 2026-09-27).
+// lấy TRUNG VỊ từng ô giá trên mọi nhà cung cấp (người vận hành chốt 2026-09-27).
 //
 // Bản trước giữ hàng gặp trước. models.dev xếp giá theo khối nhà cung cấp và Go
 // duyệt map theo thứ tự NGẪU NHIÊN, nên mỗi lượt đồng bộ chọn giá của một nhà

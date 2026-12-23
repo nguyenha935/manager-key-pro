@@ -75,7 +75,7 @@ func TestMotLanTinhChoMoiGoi(t *testing.T) {
 	}
 }
 
-// TestGoiTokenTruTokenNhanHeSoNhaCungCap là đúng cảnh Cậu thấy: đặt hệ số nhà
+// TestGoiTokenTruTokenNhanHeSoNhaCungCap là đúng cảnh người vận hành thấy: đặt hệ số nhà
 // cung cấp rồi mà gói token trừ y như cũ.
 func TestGoiTokenTruTokenNhanHeSoNhaCungCap(t *testing.T) {
 	nen := newHarness(t)
