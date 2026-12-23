@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -388,6 +389,9 @@ func usersRecharge(a *App, c *Ctx) (any, error) {
 		return nil, errRecharge
 	}
 	c.auditDetail = nạpSổ(in.Amount, plans.DimensionCredit) + ", số dư " + tiềnSổ(float64(balance))
+	if in.Reason == account.ReasonAdjust {
+		c.auditDetail = "điều chỉnh, " + strings.Replace(c.auditDetail, "nạp ", "cộng ", 1)
+	}
 	return map[string]any{"user_id": in.UserID, "balance": balance}, nil
 }
 

@@ -49,14 +49,15 @@
   vụ miễn phí. Vẫn sửa hay bỏ được ở trang Bảng giá.
 - **Xoá người dùng khi họ còn request chạy bằng ví không còn làm request ấy kẹt.** Nó được chốt, và
   chi phí hiện là không thu được.
-- **Tạo gói hỏng giữa chừng không để lại gói dở trên quầy.** Khai sai thông số lúc tạo, sửa hay gắn
-  gói thì trang nói rõ sai ở đâu.
-- **Ô để trống ở trang quản trị không tự thành 0.** Giá gói, thời hạn, rate limit và ngưỡng thưởng
-  giới thiệu để trống thì trang hỏi lại; hộp giá báo ô nào gõ sai thay vì lặng lẽ bỏ giá đang lưu.
+- **Tạo gói hỏng giữa chừng không để lại gói dở trên quầy.** Khai sai thông số, thiếu tên hay không có
+  dòng hạn mức nào thì `POST /packages` và `/packages/update` trả 400 kèm lý do.
+- **Ô để trống ở trang quản trị không tự thành 0.** Giá gói, thời hạn, rate limit, hạn mức nợ và
+  ngưỡng thưởng giới thiệu để trống thì trang hỏi lại; hộp giá báo ô nào gõ sai thay vì lặng lẽ bỏ giá đang lưu.
   Không đọc được giá thì hộp giá không mở. Lưu giới hạn khác của key không dời hạn key tới 23:59.
-- **Sổ thao tác nói đã đổi gì**, ví dụ "vào $5 → $6", và lần nạp hay tạo key nằm trong lịch sử của
-  chính key đó. Ô tìm soát toàn bộ sổ, có tổng số dòng và nút chuyển trang; trước đây chỉ 300 dòng mới
-  nhất. Sổ cái ví, đơn hàng và lịch sử key nói rõ khi chỉ hiện các dòng mới nhất.
+- **Sổ thao tác nói đã đổi gì**: giá "vào $5 → $6", trạng thái cũ và mới, model hay IP nào vừa thêm
+  hay bỏ khỏi key, hạn mức nào của gói đã đổi. Lần nạp hay tạo key nằm trong lịch sử của chính key đó.
+  Ô tìm soát toàn bộ sổ, có tổng số dòng và nút chuyển trang; trước đây chỉ 300 dòng mới nhất. Đổi
+  trạng thái một key đã xoá thì báo không tìm thấy thay vì báo thành công. Sổ cái ví, đơn hàng và lịch sử key nói rõ khi chỉ hiện các dòng mới nhất.
 - **Log: lọc "Đang chạy" rồi đổi sang kết quả khác không còn ra danh sách trống.** Ô tích "Chỉ request
   chưa chốt" được bỏ vì ô Kết quả đã có mục ấy.
 - **Trang Hệ thống hiện đúng số mặc định máy chủ đang dùng.** Trên bản cài mới, trang từng hiện phiên
@@ -65,9 +66,11 @@
   lưu ô trống vẫn giữ bí mật cũ.
 - **Key đã thu hồi có nút Bật lại; chặn hay lưu trữ tài khoản phải xác nhận.** Menu không mời chặn tài
   khoản `system`, và khách tự đăng ký không lấy được tên ấy.
-- **Hộp nạp ví nói rõ thưởng giới thiệu không tự thu lại** khi trừ tiền nạp nhầm. Số "User nạp" ở Tổng
-  quan trừ các khoản đã thu lại, nên có thể thấp hơn trước. Hộp xoá key hiện đúng phần còn lại.
-- **Đặt tỷ giá bằng tay không còn hiện lỗi của lần tự lấy trước đó.**
+- **Hộp nạp ví nói rõ thưởng giới thiệu không tự thu lại** khi trừ tiền nạp nhầm, và có ô Loại để
+  ghi lần thu thưởng về là điều chỉnh. Số "User nạp" ở Tổng quan trừ các khoản nạp nhầm đã thu lại, nên
+  có thể thấp hơn trước. Hộp xoá key hiện đúng phần còn lại.
+- **Đặt tỷ giá bằng tay không còn hiện lỗi của lần tự lấy trước đó.** Lưu giá cho model có nhiều nhãn
+  trong tên, như "X (Preview) (Free)", không còn báo lỗi sau khi giá đã được lưu.
 - **Biểu đồ chia cột theo ngày trên máy người xem.** Biểu đồ 7 và 30 ngày của khách, và khối Hạn mức
   đã dùng 30, 60, 90 ngày, từng cắt ngày theo giờ khác. Ngày không có lượt nào vẫn có chỗ trên biểu đồ.
 - **Trang khách: nút "Tải thêm key" tải thêm key thật**, đăng xuất hỏng thì báo lỗi, đăng nhập luôn vào
@@ -81,6 +84,7 @@
 - **Mốc làm mới hạn mức viết là 0, 1.5 hay 6m0s được đọc đúng**, nên một tài khoản không bị coi là cạn
   suốt một ngày.
 - **Bản sao lưu đứt giữa chừng không để lại tệp lớn**: lần sau tự dọn.
+- **Lượt đếm token không treo ở "đang chạy"** khi máy chủ không báo kết thúc: một giờ sau plugin tự đóng.
 - **`scripts/deploy-when-idle` dựng xong rồi mới chờ máy im**, và chỉ thay tệp ngay trước lúc khởi động
   lại. Hết giờ chờ hay dựng hỏng thì bản cũ vẫn chạy. `cpa/deploy.sh` cũng chờ như vậy.
 - **`scripts/verify-prod` không báo đỏ khi hạ số suất hay số lượt mỗi người** của gói đang bán; đơn bán

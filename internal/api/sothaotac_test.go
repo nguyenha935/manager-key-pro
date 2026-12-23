@@ -163,6 +163,8 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 		"chế độ ví trả trước → trả sau; hạn mức nợ $0 → $20", người, "")
 	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":5000000}`, "nạp $5, số dư $5", người, "")
 	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":-1500000}`, "trừ $1,5, số dư $3,5", người, "")
+	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":-500000,"reason":"adjust"}`, "điều chỉnh, trừ $0,5, số dư $3", người, "")
+	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":500000,"reason":"adjust"}`, "điều chỉnh, cộng $0,5, số dư $3,5", người, "")
 	// Trạng thái: đúng chữ của trang User và trang Key, hai trang gọi "disabled" bằng hai tên.
 	canh("POST", "/users/status", `{"id":"`+người+`","status":"banned"}`, "trạng thái hoạt động → bị chặn", người, "")
 	canh("POST", "/users/status", `{"id":"`+người+`","status":"disabled"}`, "trạng thái bị chặn → đã lưu trữ", người, "")
