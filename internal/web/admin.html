@@ -3607,11 +3607,13 @@ function logPage(d){ logState.page = Math.max(1, logState.page + d); navigate('l
 const activeFilters = () => Object.keys(LOG_FILTER_EMPTY).filter(k => !['page','pageSize'].includes(k) && String(logState[k]||'') !== '').length;
 async function renderLogs(){
   const [r, cfg, cpa] = await Promise.all([apiGet('/logs?'+logQuery()), apiGet('/logs/config'), apiGet('/cpa/auths').catch(macDinh({auths:[]}))]);
+  const total = Number(r.total||0);
+  const pages = Math.max(1, Math.ceil(total/logState.pageSize));
+  /* Bấm Sau nhanh hơn trang vẽ, hay log vừa bị dọn bớt: về trang cuối còn dòng. */
+  if (logState.page > pages){ logState.page = pages; return renderLogs(); }
   liveRows('log-rows', 5000, async () => logTable((await apiGet('/logs?'+logQuery())).logs || [], 'log'));
   ingestCPA(cpa);
   const logs = r.logs || [];
-  const total = Number(r.total||0);
-  const pages = Math.max(1, Math.ceil(total/logState.pageSize));
   const overrides = cfg.keys || [];
   const provs = [...new Set(_cpaAuths.map(a => a.provider).filter(Boolean))].sort();
   return masthead('Vận hành', 'Log', 'Mỗi dòng một request, tự đủ dữ liệu lúc ghi: tên key, 4 ký tự cuối, user, credential. Token ghi cả ba nguồn để so chéo.',
@@ -5424,6 +5426,7 @@ async function sysAudit(){
   if (auditFilter.q) p.set('q', auditFilter.q);
   const r = await apiGet('/audit?'+p.toString());
   const total = Number(r.total||0), pages = Math.max(1, Math.ceil(total/AUDIT_MOI_TRANG));
+  if (auditFilter.page > pages){ auditFilter.page = pages; return sysAudit(); }
   const rows = (r.audit||[]).map(a => tr([td(agoCell(a.created_at)), td(esc(a.actor||'')), td(code(a.action)), td((a.key_id ? '<a onclick="navigate(\'key\','+jsArg(a.key_id)+')" class="mono">'+esc(a.key_id)+'</a> ' : '')+(a.user_id ? '<span class="mono muted">'+esc(a.user_id)+'</span>' : ''), 'wrap'), td(esc(a.detail||''), 'muted so-chitiet'), td('<span class="mono muted" style="font-size:11.5px">'+esc(a.ip||'')+'</span>', 'so-ip')]));
   return '<div class="toolbar" style="--tb-cols:220px minmax(200px,1fr) auto">'+ctl('Thao tác', sel('au-action', [['','Tất cả']].concat((r.actions||[]).map(a => [a, a])), auditFilter.action))+ctl('Tìm', inp('au-q', auditFilter.q, 'đối tượng, chi tiết, IP', 'search', 'onkeydown="if(event.key===\'Enter\')auditApply()"'))+btn('Áp dụng', 'primary', '', 'auditApply()')+'</div><div style="height:12px"></div>'
     + table(['Thời điểm', 'Người thực hiện', 'Hành động', 'Đối tượng', 'Chi tiết', 'IP'], rows, 'Sổ thao tác trống')
