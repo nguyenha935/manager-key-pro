@@ -84,10 +84,6 @@ Bản đầu của `down.sh` dùng `pkill -f "$ROOT/config.yaml"` trên máy đa
 thật. Một mẫu chuỗi không biết tiến trình nào là bản bóng và tiến trình nào là
 dịch vụ thật, nên nó là phép giết mù trên đúng cái máy không được phép giết mù.
 
-Đã có lúc bản ghi này quy cho lệnh ấy một lần `cliproxyapi.service` dừng 9 phút
-39 giây lúc 18:39 ngày 2026-09-15. **Kết luận đó sai**, xem mục dưới. Cái bẫy
-vẫn là bẫy thật và vẫn phải bỏ, nhưng nó chưa từng gây mất dịch vụ.
-
 Cách sửa:
 
 - `up.sh` ghi PID vào `$ROOT/shadow.pid`.
@@ -108,32 +104,6 @@ Nghe ngoài loopback thì `up.sh` tự gọi `down.sh` và thoát.
 
 Không có phép này, một bản bóng đã mở cổng `*:18319` ra mọi interface suốt sáu
 tiếng.
-
-## Lần dừng dịch vụ lúc 18:39 KHÔNG do bản bóng
-
-Nguyên nhân là một phiên khác đang phát hành plugin kiro. Bằng chứng, đo lại
-ngày 2026-09-15:
-
-| Mốc | Dấu vết |
-|---|---|
-| 18:30:00 | `kiro-ha.so.bak-pre0.9.2b-20260915T183000`, phiên kia sao lưu bản cũ |
-| 18:37:57 | `kiro-ha.so`, `kiro-ha.h`, `kiro-ha.so.sha256` cùng được ghi mới |
-| 18:39:16 | `Stopping cliproxyapi.service`, bốn plugin được gỡ theo thứ tự thường |
-| 18:48:55 | `Started`, nạp `kiro-ha.so` và ghi `plugin_name=Kiro version=0.9.2` |
-
-Tức dịch vụ dừng để nạp file `.so` vừa ghi hai phút trước đó, rồi lên lại cùng
-với nó. Lệnh `kill` của bản bóng chỉ **trùng thời điểm**. Hai cgroup cũng đã đo
-và khác nhau hoàn toàn, nên lệnh ấy không thể chạm tới unit thật:
-
-```
-bản bóng: /user.slice/user-0.slice/session-c21634.scope
-bản thật: /user.slice/user-0.slice/user@0.service/app.slice/cliproxyapi.service
-```
-
-Bài học không phải về `pkill`, mà về cách quy nguyên nhân: máy này có nhiều
-phiên cùng làm việc, nên một sự kiện trùng giây với lệnh của mình chưa phải là
-hậu quả của lệnh đó. Phải đọc dấu vết của lệnh mình chạy, không suy từ thứ tự
-thời gian.
 
 ## Hạn sống
 

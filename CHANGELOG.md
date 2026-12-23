@@ -1,6 +1,6 @@
 # Nhật ký thay đổi
 
-## Chưa phát hành
+## 1.4.0
 
 ### Thêm
 
@@ -198,6 +198,11 @@
   đọc log của tiến trình khác hỏng trong chốc lát.
 - **`scripts/verify-prod` xanh với gói có nhiều dòng token**, và báo đỏ khi một lượt đã phục vụ mà
   gói không bị trừ đủ.
+- **Đường hầm nhanh không giữ CPA lúc khởi động.** Trước đây CPA chờ `cloudflared` tới 25 giây rồi mới
+  mở cổng API, và địa chỉ tới sau đó bị bỏ. Nay API mở ngay, địa chỉ có lúc nào thì hiện lúc ấy. Đổi
+  cách công bố thì webhook của bot Telegram trỏ lại ngay, không đợi lượt soát sau năm phút.
+- **CPA chỉ nghe ở một địa chỉ riêng (`server.host`) vẫn đọc được danh sách model**, và mẫu cấu hình trên
+  trang quản trị điền đúng địa chỉ ấy. Trang người dùng nằm ở gốc (`/`) thì hướng dẫn nói đúng như vậy.
 - **Hướng dẫn công bố nói riêng cho CPA chạy trong Docker**: giữ `portal_listen: ":8788"` và chặn
   từ ngoài bằng `-p 127.0.0.1:8788:8788`.
 - **Công tắc của khoá đầu trong một nguồn nhiều khoá chỉ tắt khoá ấy.** Trước đây nó tắt cả
