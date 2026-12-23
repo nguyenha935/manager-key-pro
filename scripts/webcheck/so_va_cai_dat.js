@@ -95,8 +95,12 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
     const m = await mauCua(k), chan = m.search(/management\\?\.html/), api = m.lastIndexOf('127.0.0.1:8317');
     la(`mẫu ${k} chặn trang quản trị trước khi đẩy về CPA`, chan > 0 && chan < api && ['v0/management', 'v8/management', 'v0/resource'].every(d => m.includes(d)), true);
   }
-  const taiLieu = fs.readFileSync(path.join(__dirname, '../../docs/CAI-DAT.md'), 'utf8');
-  for (const k of ['cfYml', 'caddy']) la(`tài liệu cài đặt mang đúng mẫu ${k}`, taiLieu.includes(await mauCua(k)), true);
+  // Chú thích và chữ giữ chỗ (<MÃ TUNNEL>) dịch theo từng bản, nên chỉ so phần có tác dụng.
+  const dongLenh = s => s.split('\n').map(d => d.replace(/\s*#.*$/, '').replace(/<[^>]*>/g, '<>')).filter(d => d.trim()).join('\n');
+  for (const tep of ['CAI-DAT.md', 'INSTALL.md']) {
+    const taiLieu = dongLenh(fs.readFileSync(path.join(__dirname, '../../docs', tep), 'utf8'));
+    for (const k of ['cfYml', 'caddy']) la(`${tep} mang đúng mẫu ${k}`, taiLieu.includes(dongLenh(await mauCua(k))), true);
+  }
 
   await mo('settings');
   const o = ['st-minpw', 'st-lock', 'st-ttl', 'st-authrpm'];

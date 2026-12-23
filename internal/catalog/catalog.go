@@ -31,6 +31,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"strings"
 	"sync"
 
@@ -73,8 +74,8 @@ type Config struct {
 	// HostConfigPath là config.yaml của máy chủ. Rỗng thì bỏ qua nguồn 2, và
 	// cũng bỏ qua việc làm tươi model vì cổng loopback đọc từ chính tệp này.
 	HostConfigPath string
-	// AuthDirs là các thư mục xác thực ứng viên. Rỗng thì suy ra từ
-	// HostConfigPath bằng DefaultAuthDirs.
+	// AuthDirs là các thư mục xác thực. Rỗng thì lấy đúng thư mục máy chủ dùng, đọc
+	// từ HostConfigPath.
 	AuthDirs []string
 	// FetchHostAuths hỏi máy chủ danh sách credential của nó. Người gọi truyền
 	// vào vì chỉ lớp plugin mới nói chuyện được với máy chủ; gói này không biết
@@ -223,7 +224,13 @@ func Refresh(ctx context.Context, db *store.DB, cfg Config, force bool) (Report,
 	// ----- nguồn 4: thư mục xác thực
 	dirs := cfg.AuthDirs
 	if len(dirs) == 0 && strings.TrimSpace(cfg.HostConfigPath) != "" {
-		dirs = DefaultAuthDirs(cfg.HostConfigPath)
+		dir, errDir := hostcfg.AuthDir(cfg.HostConfigPath)
+		if errDir != nil {
+			complete = false
+			report.fail("tìm thư mục xác thực: %v", errDir)
+		} else {
+			dirs = []string{dir}
+		}
 	}
 	for _, dir := range dirs {
 		dirAccounts, errDir := importFromAuthDir(dir)

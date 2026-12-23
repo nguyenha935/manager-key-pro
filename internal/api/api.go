@@ -321,7 +321,7 @@ func Registration() ([]byte, error) {
 	// Tài nguyên là tập con của bảng tuyến, không phải một danh sách thứ hai:
 	// mọi đường dẫn ở đây đều tra được qua Dispatch.
 	reg.Resources = []regResource{
-		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: ngonngu.Dịch("Trang quản trị")},
+		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: ngonngu.Dịch("Khách, gói, key và tính tiền")},
 		{Path: routePrefix + "/vi.html"},
 		{Path: routePrefix + "/brand"},
 	}

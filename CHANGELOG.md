@@ -27,6 +27,8 @@
 - Số tiền âm viết là −$5, không phải $-5. Tên model trong chú giải biểu đồ giữ nguyên chữ thường.
 - Dòng "Host CPA báo" của lượt không có số đối chiếu không còn hiện "Lệch null%".
 - Hộp xoá người dùng nói đúng thứ sẽ mất và thứ còn giữ.
+- **Danh mục tài khoản đọc đúng thư mục CPA khai (`auth-dir`).** Trước đây MKP đoán theo chỗ đặt
+  `config.yaml`, nên có thể bỏ sót thư mục khai riêng, hoặc liệt kê tài khoản của một CPA khác nằm cạnh.
 
 ## 1.4.0
 

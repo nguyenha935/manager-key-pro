@@ -110,6 +110,9 @@ Chọn một cách:
 Plugin đã nạp thì trang quản trị nằm ở mục **Manager Key Pro** trong menu của trang quản
 lý CPA (`http://<máy chủ>:8317/management.html`).
 
+Lúc mới cài, đăng ký đang đóng. Muốn khách tự tạo tài khoản thì bật **Cho phép đăng ký tài khoản mới** ở
+**Hệ thống · Cài đặt**; không thì tạo từng người ở **Người dùng**.
+
 Hai trang có tiếng Anh và tiếng Việt, đổi bằng nút ở góc phải thanh trên cùng. Thứ tiếng mặc định của
 trang người dùng, của câu lỗi trả cho trình khách và của tin bot Telegram chọn ở **Hệ thống · Cài đặt**.
 

@@ -52,20 +52,6 @@ func (m authFileMeta) expiredFlag() bool {
 	return false
 }
 
-// DefaultAuthDirs liệt kê chỗ máy chủ có thể giữ credential dạng tệp.
-//
-// Máy chủ để trạng thái cạnh config.yaml trong bố cục thường gặp; thư mục
-// .cli-proxy-api bên cạnh là bố cục của bản cài tách hai chỗ. Phải quét CẢ HAI
-// trong cùng một lần: phép dọn kết luận theo "không thư mục nào còn chứa", nên
-// quét thiếu một thư mục là đánh dấu chết oan hàng của thư mục đó.
-func DefaultAuthDirs(hostConfigPath string) []string {
-	base := filepath.Dir(hostConfigPath)
-	return []string{
-		base,
-		filepath.Clean(filepath.Join(base, "..", ".cli-proxy-api")),
-	}
-}
-
 // importFromAuthDir đọc một thư mục và trả về các credential tìm được.
 //
 // Thư mục KHÔNG TỒN TẠI không phải lỗi: bản cài chỉ dùng api-key không có thư

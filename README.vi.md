@@ -114,7 +114,7 @@ Cần CPA 8.1.2 trở lên, bản có hỗ trợ plugin.
    ```bash
    openssl rand -hex 32
    ```
-3. Mở **Manager Key Pro** trong menu của CPA, tạo gói đầu tiên và đưa địa chỉ trang khách cho khách.
+3. Mở **Manager Key Pro** trong menu của CPA và tạo gói đầu tiên. Bật đăng ký ở **Hệ thống · Cài đặt**, hoặc tự tạo người dùng, rồi đưa địa chỉ trang khách cho khách.
 
 Bản đầy đủ có Docker, tên miền, cập nhật và bốn API bổ sung: [docs/CAI-DAT.md](docs/CAI-DAT.md).
 
