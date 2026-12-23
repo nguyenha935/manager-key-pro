@@ -94,3 +94,32 @@ func TestChupDuLieuTruocKhiNangBac(t *testing.T) {
 		t.Errorf("muốn đúng hai bản chụp, có %v", có)
 	}
 }
+
+// TestChupDonManhCuTruocKhiHoiCho: mảnh của lần chụp đứt cỡ bằng cả cơ sở dữ liệu, nên
+// chính nó có thể là thứ làm ổ hết chỗ. Hỏi chỗ trống trước khi dọn thì mọi lần nâng sau
+// đều không có bản chụp.
+func TestChupDonManhCuTruocKhiHoiCho(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "mkp.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	// Tệp thưa 15 TiB: không chiếm chỗ, nhưng ổ nào cũng báo không đủ cho nó.
+	lớn := filepath.Join(t.TempDir(), "lon.db")
+	if err = os.WriteFile(lớn, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Truncate(lớn, 15<<40); err != nil {
+		t.Skipf("ổ này không giữ được tệp thưa: %v", err)
+	}
+	đích := lớn + ".truoc-v1"
+	if err = os.WriteFile(đích+".tmp", []byte("dở"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.chụp(lớn, đích); err == nil {
+		t.Fatal("ổ không đủ chỗ mà vẫn chụp")
+	}
+	if có, _ := filepath.Glob(đích + "*"); len(có) != 0 {
+		t.Errorf("mảnh cũ còn chiếm chỗ: %v", có)
+	}
+}

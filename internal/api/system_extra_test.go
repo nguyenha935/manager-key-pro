@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -559,6 +560,35 @@ func TestBackupLonNamLaiTrenMayChu(t *testing.T) {
 	}
 	if còn, _ := filepath.Glob(out.Path[:strings.LastIndex(out.Path, ".backup-")] + "*.tmp"); len(còn) != 0 {
 		t.Errorf("còn tệp tạm: %v", còn)
+	}
+}
+
+// TestBackupDonManhCuaLanChupDut: CPA bị dừng giữa lúc chụp thì để lại một mảnh cỡ cả cơ
+// sở dữ liệu. Lần chụp sau dọn nó, chứ mỗi lần dừng như vậy không mất thêm một mảnh.
+func TestBackupDonManhCuaLanChupDut(t *testing.T) {
+	app := newTestApp(t)
+	seedRequest(t, app.DB)
+	db, err := dbFilePath(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tệp := range []string{".backup.tmp", ".backup.tmp-journal"} {
+		if err = os.WriteFile(db+tệp, make([]byte, 5<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, body := call(t, app, "GET", "/backup", nil)
+	if status != http.StatusOK || !bytes.HasPrefix(body, sqliteMagic) {
+		t.Fatalf("GET /backup trả %d: %.200s", status, body)
+	}
+	còn, err := filepath.Glob(db + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tệp := range còn {
+		if đuôi := strings.TrimPrefix(tệp, db); đuôi != "" && đuôi != "-wal" && đuôi != "-shm" {
+			t.Errorf("còn tệp %s cạnh tệp dữ liệu", đuôi)
+		}
 	}
 }
 

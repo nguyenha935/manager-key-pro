@@ -351,12 +351,13 @@ func (d *DB) chụp(path, đích string) error {
 	if err != nil {
 		return err
 	}
-	if err = dia.ĐủChỗ(path, gốc.Size()); err != nil {
+	tạm := đích + ".tmp"
+	// Mảnh của một lần chụp đứt: VACUUM INTO không ghi đè tệp có nội dung. Dọn trước
+	// khi hỏi chỗ trống, kẻo chính mảnh ấy làm ổ thiếu chỗ.
+	if err = os.Remove(tạm); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	tạm := đích + ".tmp"
-	// Mảnh của một lần chụp đứt: VACUUM INTO không ghi đè tệp có nội dung.
-	if err = os.Remove(tạm); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err = dia.ĐủChỗ(path, gốc.Size()); err != nil {
 		return err
 	}
 	if err = os.WriteFile(tạm, nil, 0o600); err != nil {
