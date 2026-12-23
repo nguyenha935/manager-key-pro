@@ -165,6 +165,7 @@ node scripts/webcheck/tran_luu_dung.js
 
 say "hộp thoại quản trị gửi đúng điều đã gõ"
 node scripts/webcheck/hop_quan_tri.js
+
 say "trang Hệ thống và Log nói đúng điều máy chủ đang giữ"
 node scripts/webcheck/so_va_cai_dat.js
 
