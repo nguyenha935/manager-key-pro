@@ -53,8 +53,8 @@ func TestDemChuMangOutput(t *testing.T) {
 	}
 }
 
-// TestDemLenhGoiHam: tên hàm và đối số là chữ model sinh ra, ở mọi khuôn. Đối số có
-// khi là chuỗi, có khi là object; chữ ký và khoảng trắng dàn trang không phải chữ.
+// TestDemLenhGoiHam: tên hàm và đối số là chữ model sinh ra. Chữ ký, khoảng trắng dàn
+// trang và cách viết mã thoát của JSON thì không phải.
 func TestDemLenhGoiHam(t *testing.T) {
 	const đốiSố = int64(len(`{"q":"pho bo"}`))
 	for tên, ca := range map[string]struct {
@@ -67,12 +67,11 @@ func TestDemLenhGoiHam(t *testing.T) {
 			7 + đốiSố},
 		"Gemini chữ kèm hai lệnh gọi": {`{"candidates":[{"content":{"parts":[{"text":"abc"},{"functionCall":{"name":"a","args":{"q":"pho bo"}}},{"functionCall":{"name":"b"}}]}}]}`,
 			3 + 1 + đốiSố + 1},
-		"Responses function_call": {`{"output":[{"type":"function_call","name":"tim_mon","call_id":"c1","arguments":"{\"q\":\"pho bo\"}"}]}`,
+		// Cùng một chữ viết thẳng hay viết bằng mã thoát thì dài như nhau.
+		"Gemini viết bằng mã thoát": {`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"tim_mon","args":{"q":"ph\u1edf b\u00f2"}}}]}}]}`,
 			7 + đốiSố},
-		"Responses custom_tool_call": {`{"output":[{"type":"custom_tool_call","name":"tim_mon","input":"pho bo"}]}`, 7 + 6},
-		// Đối số không phải chuỗi thì câu trả lời đi cùng nó vẫn phải đếm được.
-		"đối số là object": {`{"output":[{"type":"message","content":[{"text":"abcde"}]},{"type":"function_call","name":"a","arguments":{"q":"pho bo"}},{"type":"function_call","name":"b","arguments":null}]}`,
-			5 + 1 + đốiSố + 1},
+		"Gemini mã thoát HTML": {`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"a","args":{"q":"\u003cb\u003e \u0026"}}}]}}]}`,
+			1 + int64(len(`{"q":"<b> &"}`))},
 		// Khung tổng hợp của luồng nhắc lại đối số mà các khung .delta đã mang.
 		"khung tổng hợp":     {`data: {"type":"response.output_item.done","item":{"type":"function_call","name":"tim_mon","arguments":"{}"}}`, 0},
 		"response.completed": {`data: {"type":"response.completed","response":{"output":[{"type":"function_call","name":"tim_mon","arguments":"{}"}]}}`, 0},

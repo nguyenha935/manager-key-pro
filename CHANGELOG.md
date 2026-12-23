@@ -42,9 +42,9 @@
 
 - **Model họ Gemini nghĩ dài mà trả lời ngắn không còn bị tính phần suy luận hai lần.** Lượt ấy nay
   tính đúng số token nhà cung cấp khai, và log hiện đúng số ấy thay vì số ước lượng.
-- **Lệnh gọi hàm khách đã nhận thì được tính** khi nhà cung cấp không khai số token: câu trả lời
-  khuôn Gemini chỉ gồm lệnh gọi hàm mà đứt giữa chừng, Responses không luồng, và Gemini Live đóng
-  ngay sau khi model gọi công cụ. Trước đây các lượt ấy miễn phí hoặc gần như miễn phí.
+- **Lệnh gọi hàm khách đã nhận thì được tính** khi nhà cung cấp chưa khai số token: câu trả lời
+  khuôn Gemini chỉ gồm lệnh gọi hàm mà đứt giữa chừng, và Gemini Live đóng ngay sau khi model gọi
+  công cụ. Trước đây các lượt ấy miễn phí hoặc gần như miễn phí.
 - **Model chỉ có giá ở bản có hậu tố (như `-thinking`) được tự map về giá của bản ấy**, thay vì phục
   vụ miễn phí. Vẫn sửa hay bỏ được ở trang Bảng giá.
 - **Xoá người dùng khi họ còn request chạy bằng ví không còn làm request ấy kẹt.** Nó được chốt, và

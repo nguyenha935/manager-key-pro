@@ -59,24 +59,3 @@ func TestLuongChiCoLenhGoiHamDutTruocUsageVanThu(t *testing.T) {
 		t.Errorf("khung đầu bị loại: %+v, muốn hoàn nguyên", s)
 	}
 }
-
-// TestThanResponsesChiCoLenhGoiHamVanThu: thân không luồng của Responses chỉ gồm lệnh
-// gọi hàm mà nhà cung cấp không khai số liệu.
-func TestThanResponsesChiCoLenhGoiHamVanThu(t *testing.T) {
-	h := newHarness(t)
-	h.attachCredit(10_000_000_000)
-	h.gieoCredential("codex:oauth:A", "codex")
-	chữ := strings.Repeat("abcde ", 460)
-	for id, mục := range map[string]string{
-		"ham":      `{"type":"function_call","call_id":"c1","name":"ghi_tep","arguments":"{\"noi_dung\":\"` + chữ + `\"}"}`,
-		"tuy-bien": `{"type":"custom_tool_call","call_id":"c1","name":"ghi_tep","input":"` + chữ + `"}`,
-	} {
-		h.admitĐịnhDạng(id, "openai-response", `{"input":"ghi giúp một tệp"}`)
-		h.picked(id, "codex:oauth:A")
-		h.body(id, 200, `{"id":"r1","output":[{"type":"reasoning","summary":[]},`+mục+`]}`)
-		d := h.dòngVào(id)
-		if r := h.requestRow(id); r.Outcome != "ok" || d.ra < 2_760*10/28 || d.ra > 2_760*10/28+15 || d.tiền == 0 {
-			t.Errorf("%s: log ghi %s/%s, dòng chốt %+v; muốn ok và thu phần lệnh gọi hàm", id, r.Outcome, r.ErrorCode, d)
-		}
-	}
-}

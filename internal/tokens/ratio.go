@@ -36,7 +36,7 @@ import (
 //	   được, không thì dùng số tự đếm (2026-09-26).
 //	3  kiểm chéo chiều ra cộng cả phần suy luận khai ngoài token ra, và đọc quy
 //	   ước đã qua phép phân xử theo tổng; ký tự đã phục vụ gồm lệnh gọi hàm của
-//	   Gemini và của Responses không luồng (2026-12-23).
+//	   Gemini (2026-12-23).
 const CountingVersion = 3
 
 const (
