@@ -296,10 +296,16 @@ func usersStatus(a *App, c *Ctx) (any, error) {
 	if errStatus != nil {
 		return nil, errStatus
 	}
+	cũ, errOld := lookupUser(a, id)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errSet := account.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
-	c.auditDetail = "chuyển sang " + chữSổ(status)
+	var đổi sổĐổi
+	đổi.ô("trạng thái", trạngTháiUser(cũ.Status), trạngTháiUser(status))
+	c.auditDetail = đổi.String()
 	// Khoá tài khoản mà để cookie cũ sống tiếp thì việc khoá không có nghĩa gì.
 	if status != account.StatusActive {
 		if _, errSessions := account.DeleteUserSessions(a.DB, id); errSessions != nil {

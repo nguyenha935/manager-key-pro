@@ -154,8 +154,12 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 		"chế độ ví trả trước → trả sau; hạn mức nợ $0 → $20", người, "")
 	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":5000000}`, "nạp $5, số dư $5", người, "")
 	canh("POST", "/users/recharge", `{"user_id":"`+người+`","amount":-1500000}`, "trừ $1,5, số dư $3,5", người, "")
-	canh("POST", "/users/status", `{"id":"`+người+`","status":"banned"}`, "chuyển sang bị chặn", người, "")
-	canh("POST", "/users/status", `{"id":"`+người+`","status":"active"}`, "chuyển sang hoạt động", người, "")
+	// Trạng thái: đúng chữ của trang User và trang Key, hai trang gọi "disabled" bằng hai tên.
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"banned"}`, "trạng thái hoạt động → bị chặn", người, "")
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"disabled"}`, "trạng thái bị chặn → đã lưu trữ", người, "")
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"pending"}`, "trạng thái đã lưu trữ → chờ duyệt", người, "")
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"active"}`, "trạng thái chờ duyệt → hoạt động", người, "")
+	canh("POST", "/users/status", `{"id":"`+người+`","status":"active"}`, "không đổi gì", người, "")
 
 	// Key: tạo key chưa có mã trong yêu cầu, sổ vẫn phải trỏ đúng key vừa sinh.
 	body = gọi("POST", "/keys", `{"user_id":"`+người+`","name":"key thử","attach":{"lines":[{"dimension":"credit","total_amount":10000000}]}}`)
@@ -165,13 +169,16 @@ func TestSoThaoTacNoiDaDoiGi(t *testing.T) {
 	}
 	canh("POST", "/keys/update", `{"id":"`+key+`","name":"key thử","expires_at":-1,"rpm":60,"overflow_to_wallet":true,"allowed_models":["claude-*","gpt-*"]}`,
 		"hết gói thì trừ ví không → có; model cho phép (trống) → claude-*, gpt-*; rate limit không giới hạn → 60", "", key)
-	canh("POST", "/keys/status", `{"id":"`+key+`","status":"disabled"}`, "chuyển sang tắt", "", key)
+	canh("POST", "/keys/status", `{"id":"`+key+`","status":"banned"}`, "trạng thái đang dùng → đã thu hồi", "", key)
+	canh("POST", "/keys/status", `{"id":"`+key+`","status":"expired"}`, "trạng thái đã thu hồi → hết hạn", "", key)
+	canh("POST", "/keys/status", `{"id":"`+key+`","status":"disabled"}`, "trạng thái hết hạn → tạm ngưng", "", key)
+	canh("POST", "/keys/status", `{"id":"`+key+`","status":"disabled"}`, "không đổi gì", "", key)
 
 	// Dòng hạn mức: yêu cầu chỉ mang mã DÒNG, sổ trỏ về key và ghi mã dòng vào chi tiết.
 	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"replenish","amount":5000000}`, "nạp $5 (dòng "+dòng+")", "", key)
 	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"replenish","amount":-1000000}`, "trừ $1 (dòng "+dòng+")", "", key)
 	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"reset"}`, "đặt phần đã dùng về 0 (dòng "+dòng+")", "", key)
-	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"status","status":"disabled"}`, "chuyển sang tắt (dòng "+dòng+")", "", key)
+	canh("POST", "/keys/packages/update", `{"id":"`+dòng+`","action":"status","status":"disabled"}`, "chuyển sang đã tắt (dòng "+dòng+")", "", key)
 	canh("POST", "/keys/packages", `{"key_id":"`+key+`","package_id":"`+gói+`"}`, "gói "+gói, "", key)
 	canh("POST", "/keys/packages/lines", `{"key_id":"`+key+`","group_id":"`+nhóm+`","lines":[{"dimension":"token","total_amount":5}]}`,
 		"thêm 1 giới hạn vào gói "+nhóm, "", key)

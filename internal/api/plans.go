@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -277,7 +278,7 @@ func keyPlansUpdate(a *App, c *Ctx) (any, error) {
 	case "replenish":
 		việc = nạpSổ(in.Amount, line.Dimension)
 	case "status":
-		việc = "chuyển sang " + chữSổ(in.Status)
+		việc = "chuyển sang " + strings.ToLower(plans.LineStatusLabel(line))
 	}
 	// Mã trong yêu cầu là mã DÒNG, nên sổ phải được chỉ tới key của nó. Mã dòng vẫn nằm
 	// trong chi tiết: scripts/verify-prod tìm lần sửa tay gần nhất của từng dòng theo đó.

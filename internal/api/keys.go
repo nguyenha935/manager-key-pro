@@ -317,10 +317,16 @@ func keysStatus(a *App, c *Ctx) (any, error) {
 		// Key bị tắt hoặc bị khoá thì bộ đếm của nó không còn nghĩa gì.
 		defer policy.Forget(id)
 	}
+	cũ, errOld := keys.ByID(a.DB, id)
+	if errOld != nil {
+		return nil, errOld
+	}
 	if errSet := keys.SetStatus(a.DB, id, status); errSet != nil {
 		return nil, errSet
 	}
-	c.auditDetail = "chuyển sang " + chữSổ(status)
+	var đổi sổĐổi
+	đổi.ô("trạng thái", trạngTháiKey(cũ.Status), trạngTháiKey(status))
+	c.auditDetail = đổi.String()
 	return map[string]any{"id": id, "status": status}, nil
 }
 

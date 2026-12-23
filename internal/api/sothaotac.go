@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
 )
@@ -185,17 +186,40 @@ func góiGắn(packageID string) string {
 	return "gói " + packageID
 }
 
+// trạngTháiKey gọi trạng thái của key bằng đúng nhãn trang Key hiện, xem plans.KeyState.
+func trạngTháiKey(status string) string {
+	switch status {
+	case keys.StatusActive:
+		status = plans.StateActive
+	case keys.StatusDisabled:
+		status = plans.StateSuspended
+	case keys.StatusBanned:
+		status = plans.StateRevoked
+	case keys.StatusExpired:
+		status = plans.StateExpired
+	}
+	return strings.ToLower(status)
+}
+
+// trạngTháiUser gọi trạng thái của người dùng bằng đúng nhãn trang User hiện. Bảng riêng
+// với key: cùng "disabled" mà key là tạm ngưng, còn người dùng là đã lưu trữ.
+func trạngTháiUser(status string) string {
+	switch status {
+	case account.StatusActive:
+		return "hoạt động"
+	case account.StatusPending:
+		return "chờ duyệt"
+	case account.StatusBanned:
+		return "bị chặn"
+	case account.StatusDisabled:
+		return "đã lưu trữ"
+	}
+	return status
+}
+
 // chữSổ đổi một từ máy sang chữ màn hình dùng. Từ chưa có ở đây hiện nguyên văn.
 func chữSổ(từ string) string {
 	switch từ {
-	case "active":
-		return "hoạt động"
-	case "disabled":
-		return "tắt"
-	case "banned":
-		return "bị chặn"
-	case "pending":
-		return "chờ duyệt"
 	case logModeNormal:
 		return "bình thường"
 	case logModeFull:
