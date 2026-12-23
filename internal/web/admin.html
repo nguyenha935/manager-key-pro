@@ -2588,8 +2588,10 @@ function showCreateUser(){
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Tạo user', 'primary', 'plus', 'doCreateUser()') });
 }
 async function doCreateUser(){
+  const credit_limit = usdToMicroOrNull('cu-limit');
+  if (thieuSo([['Hạn mức nợ', credit_limit]])) return;
   try {
-    await apiPost('/users', {username: val('cu-user').trim(), password: val('cu-pass'), role: val('cu-role'), status: val('cu-status'), wallet_mode: val('cu-wallet'), credit_limit: Math.round((parseFloat(val('cu-limit'))||0)*1e6), referred_by: val('cu-ref').trim()});
+    await apiPost('/users', {username: val('cu-user').trim(), password: val('cu-pass'), role: val('cu-role'), status: val('cu-status'), wallet_mode: val('cu-wallet'), credit_limit, referred_by: val('cu-ref').trim()});
     closeDialog(); ok('Đã tạo user'); navigate('users');
   } catch(e){ fail(e); }
 }
@@ -2707,8 +2709,10 @@ function unlinkTelegram(id){
   }, true);
 }
 async function saveUserInfo(id){
+  const credit_limit = usdToMicroOrNull('us-limit');
+  if (thieuSo([['Hạn mức nợ', credit_limit]])) return;
   try {
-    const body = {id, role: val('us-role'), wallet_mode: val('us-wallet'), credit_limit: Math.round((parseFloat(val('us-limit'))||0)*1e6)};
+    const body = {id, role: val('us-role'), wallet_mode: val('us-wallet'), credit_limit};
     const nameEl = document.getElementById('us-user');
     if (nameEl && !nameEl.disabled) body.username = nameEl.value.trim();
     await apiPost('/users/update', body);

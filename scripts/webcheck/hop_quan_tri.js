@@ -10,6 +10,7 @@ const la = (dieu, got, want) => { if (JSON.stringify(got) !== JSON.stringify(wan
 const key = { id: 'k_1', user_id: 'u_1', name: 'Key thử', status: 'active', rpm: 60, expires_at: -1 };
 const TRA = {
   '/keys/state': key,
+  '/users': { users: [{ id: 'u_1', username: 'khach', status: 'active', wallet_mode: 'postpaid', credit_limit: 2500000, balance: 1000000 }] },
   '/cpa/auths': { auths: [], providers: [] },
   '/pricing/effective': { rows: [], hold_default: 1 },
   '/referral/config': { config: { referral_mode: 'percent', referral_tiers: [10], referral_fixed_credit: 0, referral_qualify_recharge: 5000000 } },
@@ -51,6 +52,10 @@ const fetch = async (url, o = {}) => {
     ['thưởng giới thiệu', `sysTab = 'referral'; await navigate('system')`, `saveReferral()`, '/referral/config',
       { 'rf-fixed': '1', 'rf-qualify': '5' },
       { 'rf-fixed': ['Thưởng cố định', 'referral_fixed_credit'], 'rf-qualify': ['Ngưỡng nạp', 'referral_qualify_recharge'] }],
+    ['người dùng', `await openUserManage('u_1')`, `saveUserInfo('u_1')`, '/users/update',
+      { 'us-limit': '2.5' }, { 'us-limit': ['Hạn mức nợ', 'credit_limit'] }],
+    ['người dùng mới', `showCreateUser()`, `doCreateUser()`, '/users',
+      { 'cu-user': 'khachmoi', 'cu-pass': 'mat-khau-thu', 'cu-limit': '0' }, { 'cu-limit': ['Hạn mức nợ', 'credit_limit'] }],
   ]) {
     for (const [o, [nhan, tenTruong]] of Object.entries(truong)) {
       await lam(mo);
@@ -139,7 +144,6 @@ const fetch = async (url, o = {}) => {
   la('mở lại tài khoản thì gửi ngay', (await lam(`await setUserStatus('u_1', 'active')`)).gui, [['/users/status', { id: 'u_1', status: 'active' }]]);
 
   /* ===== Nạp ví: hộp người dùng đang mở thấy số dư mới, chữ gõ dở còn nguyên ===== */
-  TRA['/users'] = { users: [{ id: 'u_1', username: 'khach', status: 'active', balance: 1000000 }] };
   TRA['/users/recharge'] = { user_id: 'u_1', balance: 11000000 };
   const nap = async tien => { await lam(`rechargeUser('u_1')`); dat({ 'rc-amt': tien }); return lam(`await doRecharge('u_1')`); };
   await lam(`await navigate('users')`);
