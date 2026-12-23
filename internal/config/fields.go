@@ -31,7 +31,7 @@ func khaiPlugin() map[string]any {
 	return map[string]any{
 		"Name":             "Manager Key Pro",
 		"Version":          Version,
-		"Author":           "nguyenha935",
+		"Author":           "Nguyen Thanh Ha",
 		"GitHubRepository": "https://github.com/nguyenha935/manager-key-pro",
 		// Panel CPA đọc trường này để vẽ logo ở mọi nơi nó nhắc tới plugin.
 		// Thiếu nó thì panel vẽ một biểu tượng phích cắm chung cho mọi plugin.

@@ -1,18 +1,28 @@
 <h1 align="center">Manager Key Pro</h1>
 
-<p align="center">Biến CLIProxyAPI thành dịch vụ API bán được.<br>
-Tài khoản khách, ví, gói bán, key có hạn mức và tính tiền theo token, trong một plugin.</p>
+<h3 align="center">Bán API từ chính CLIProxyAPI của bạn</h3>
 
-<p align="center"><a href="docs/CAI-DAT.md">Cài đặt</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Bản phát hành</a> · <a href="README.md">English</a></p>
+<p align="center">Khách tự đăng ký, nạp ví, mua gói và nhận key.<br>
+Bạn đặt hạn mức, đặt giá, và thấy từng lượt gọi tốn bao nhiêu.</p>
+
+<p align="center"><a href="#cài-đặt"><b>Cài trong 3 bước</b></a> · <a href="docs/CAI-DAT.md">Hướng dẫn đầy đủ</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Bản phát hành</a> · <a href="README.md">English</a></p>
 
 ![Tạo gói, mua gói với tư cách khách, rồi mở nhật ký](docs/images/demo.gif)
 
-Manager Key Pro (MKP) là plugin của [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA). CPA gom các tài khoản nhà cung cấp của bạn về một API. MKP thêm phần cần có để chia sẻ hoặc bán API ấy: ai được gọi, gọi bao nhiêu, giá nào, và một trang để khách tự lo việc của mình.
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA) đã gom mọi tài khoản nhà cung cấp của bạn về một API. Thứ nó chưa có là khách hàng. Manager Key Pro (MKP) là plugin thêm phần đó: tài khoản, ví, gói bán, key, tính tiền, và một trang web để khách tự lo việc của mình.
 
-- Một tệp plugin và một tệp dữ liệu SQLite. Không cần máy chủ cơ sở dữ liệu hay dịch vụ web riêng.
-- Trang quản trị nằm trong CPA, trang khách ở cổng riêng. Tiếng Anh và tiếng Việt, nền sáng và tối.
-- Linux, macOS và Windows, trên amd64 và arm64. Cần CPA 8.1.2 trở lên, bản có hỗ trợ plugin.
-- Key đang khai trong CPA vẫn chạy như trước.
+| Chưa có MKP | Có MKP |
+|---|---|
+| Phát từng key qua tin nhắn | Khách mua gói là có key ngay |
+| Không biết ai đã dùng gì | Mỗi lượt gọi ghi rõ key, model, tài khoản nguồn, token và số tiền |
+| Một người dùng mạnh làm cạn tài khoản của mọi người | Hạn mức mỗi 5 giờ, mỗi tuần hay chu kỳ bất kỳ, và trần cho từng tài khoản |
+| Ghi tay ai đã trả tiền | Có ví, đơn hàng và sổ cái xem được từng dòng |
+| Giá đoán chừng | Bảng giá công khai tự cập nhật, bạn cộng lãi lên trên |
+| Chỉ có model chat | Thêm Embeddings, Rerank, Gemini Live và Decision trên cùng một key |
+
+**Dành cho** người bán lại hoặc chia sẻ tài khoản AI, trưởng nhóm muốn chia ngân sách cho từng người, và lập trình viên cần key có hạn mức cho ứng dụng của mình.
+
+**Chạy nhẹ.** Một tệp plugin và một tệp dữ liệu SQLite, không cần máy chủ cơ sở dữ liệu hay dịch vụ web riêng. Có bản cho Linux, macOS và Windows, trên amd64 và arm64. Key đang khai trong CPA vẫn chạy như trước.
 
 ## Trang riêng cho khách
 
@@ -67,6 +77,8 @@ Chat vẫn đi qua CPA: khuôn OpenAI Chat, Responses, Claude và Gemini đều 
 
 ## Trang quản trị
 
+Mở ngay trong CPA, có tiếng Anh và tiếng Việt, nền sáng và tối, dùng được trên máy tính lẫn điện thoại.
+
 | | |
 |---|---|
 | ![Lượng dùng 30 ngày theo model](docs/images/vi/usage.jpg) | ![Danh sách key](docs/images/vi/keys.jpg) |
@@ -94,6 +106,8 @@ MKP dùng giao diện plugin của CPA, không vá CPA.
 
 ## Cài đặt
 
+Cần CPA 8.1.2 trở lên, bản có hỗ trợ plugin.
+
 1. Trong trang quản lý CPA, mở kho plugin và cài **Manager Key Pro**. Hoặc tải gói cho hệ của bạn ở [trang phát hành](https://github.com/nguyenha935/manager-key-pro/releases).
 2. Tạo khoá mã hoá, điền vào cấu hình plugin ở `encryption_key`, rồi khởi động lại CPA. Cất một bản: mất khoá này thì không đọc lại được các key đã lưu.
 
@@ -118,4 +132,8 @@ Cách chạy thử, dựng và phát hành: [docs/PHAT-TRIEN.md](docs/PHAT-TRIEN
 
 Ảnh chụp từ plugin thật với khách hàng và số liệu giả.
 
-[MIT](LICENSE)
+## Tác giả
+
+**Nguyen Thanh Ha** ([@nguyenha935](https://github.com/nguyenha935)) xây dựng và duy trì. Thấy MKP có ích thì tặng một sao để người dùng CPA khác tìm được nó. Câu hỏi và góp ý xin gửi ở [Issues](https://github.com/nguyenha935/manager-key-pro/issues).
+
+Phát hành theo giấy phép [MIT](LICENSE).
