@@ -44,36 +44,22 @@ type Tunnel struct {
 	lastErr string
 	binary  string
 	target  string
+	// khiLên chạy một lần, khi địa chỉ vừa có.
+	khiLên func()
 }
 
 // NewTunnel chuẩn bị một tunnel nhanh trỏ về target. Chưa có gì chạy cho tới
-// khi gọi Start.
-func NewTunnel(binary, target string) *Tunnel {
+// khi gọi chạy.
+func NewTunnel(binary, target string, khiLên func()) *Tunnel {
 	if binary == "" {
 		binary = "cloudflared"
 	}
-	return &Tunnel{binary: binary, target: target}
+	return &Tunnel{binary: binary, target: target, khiLên: khiLên}
 }
 
-// Start chạy cloudflared và chờ, có giới hạn, cho nó công bố một địa chỉ.
-//
-// Phép chờ bị chặn thời gian: một tunnel nhanh thường in địa chỉ sau một hai
-// giây, và nếu nó không in thì việc khởi động vẫn phải đi tiếp — plugin vẫn
-// chạy, chỉ là chưa có địa chỉ công khai, và Status nói đúng điều đó. Chặn
-// đường khởi động của máy chủ để chờ một lần bắt tay qua mạng là một kiểu hỏng
-// tệ hơn nhiều.
-func (t *Tunnel) Start() error {
-	found, err := t.chạy()
-	if err != nil {
-		return err
-	}
-	t.chờĐịaChỉ(found)
-	return nil
-}
-
-// chạy dựng tiến trình con, không chờ nó in địa chỉ. Tách khỏi phép chờ vì đây là
-// nửa DUY NHẤT hỏng ngay được, và người gọi cần biết trước khi đổi cài đặt.
-func (t *Tunnel) chạy() (<-chan string, error) {
+// chạy dựng tiến trình con rồi trả về ngay, không chờ nó in địa chỉ: địa chỉ tới lúc nào
+// thì URL có lúc ấy, và kênh trả về đóng lại đúng lúc đó.
+func (t *Tunnel) chạy() (<-chan struct{}, error) {
 	t.mu.Lock()
 	if t.cmd != nil {
 		t.mu.Unlock()
@@ -106,9 +92,9 @@ func (t *Tunnel) chạy() (<-chan string, error) {
 	t.cmd = cmd
 	t.mu.Unlock()
 
-	found := make(chan string, 1)
-	go t.scan(stderr, found)
-	go t.scan(stdout, found)
+	found := make(chan struct{})
+	go t.scan(cmd, stderr, found)
+	go t.scan(cmd, stdout, found)
 
 	// Thu tiến trình con để một cloudflared chết không thành tiến trình ma, và
 	// ghi lại lý do nó chết: "không có địa chỉ" mà không kèm lý do là thứ người
@@ -127,35 +113,19 @@ func (t *Tunnel) chạy() (<-chan string, error) {
 	return found, nil
 }
 
-func (t *Tunnel) chờĐịaChỉ(found <-chan string) {
-	select {
-	case url := <-found:
-		t.mu.Lock()
-		t.url = url
-		t.lastErr = ""
-		t.mu.Unlock()
-		log.Printf("[mkp] đường hầm nhanh đã lên: %s", url)
-	case <-time.After(25 * time.Second):
-		log.Printf("[mkp] đường hầm đã chạy nhưng chưa in địa chỉ sau 25 giây")
-	}
-}
-
 // scan đọc một luồng để tìm địa chỉ được công bố, rồi tiếp tục rút cạn luồng.
 // Rút cạn là bắt buộc: cloudflared ghi đều đặn, và một ống đầy sẽ treo nó.
-func (t *Tunnel) scan(pipe io.ReadCloser, found chan<- string) {
+func (t *Tunnel) scan(cmd *exec.Cmd, pipe io.ReadCloser, found chan struct{}) {
 	defer func() { _ = pipe.Close() }()
 	scanner := bufio.NewScanner(pipe)
 	scanner.Buffer(make([]byte, 0, 8192), 65536)
-	announced := false
 	for scanner.Scan() {
 		line := scanner.Text()
-		if !announced {
-			if match := quickTunnelURL.FindString(line); match != "" {
-				announced = true
-				select {
-				case found <- match:
-				default:
-				}
+		if match := quickTunnelURL.FindString(line); match != "" && t.nhậnĐịaChỉ(cmd, match) {
+			close(found)
+			log.Printf("[mkp] đường hầm nhanh đã lên: %s", match)
+			if t.khiLên != nil {
+				go t.khiLên() // chạy riêng: luồng này còn phải rút cạn ống
 			}
 		}
 		if strings.Contains(strings.ToLower(line), "error") {
@@ -164,6 +134,18 @@ func (t *Tunnel) scan(pipe io.ReadCloser, found chan<- string) {
 			t.mu.Unlock()
 		}
 	}
+}
+
+// nhậnĐịaChỉ ghi địa chỉ đầu tiên của tiến trình đang chạy. Trả false khi đã có địa chỉ,
+// hay khi tiến trình ấy đã bị dừng.
+func (t *Tunnel) nhậnĐịaChỉ(cmd *exec.Cmd, url string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cmd != cmd || t.url != "" {
+		return false
+	}
+	t.url, t.lastErr = url, ""
+	return true
 }
 
 // Stop giết tiến trình con, để một lần khởi động lại máy chủ không bỏ lại một
@@ -221,15 +203,16 @@ func (t *Tunnel) LastError() string {
 
 // startTunnelIfEnabled chạy đường hầm khi cài đặt đang chọn chế độ nhanh.
 //
-// Lỗi chỉ ghi log: mất đường hầm là mất một địa chỉ đẹp, không phải mất trang
-// người dùng, và dừng cả cổng vì chuyện đó là biến phiền toái thành sự cố.
+// Không chờ địa chỉ: máy chủ mở cổng API sau khi plugin khởi động xong, nên chờ một lần
+// bắt tay qua mạng ở đây là để khách không gọi được API trong lúc ấy. Lỗi chỉ ghi log: mất
+// đường hầm là mất một địa chỉ đẹp, không phải mất trang người dùng.
 func (s *Server) startTunnelIfEnabled() {
 	if s.setting(settingTunnelMode, TunnelOff) != TunnelQuick {
 		return
 	}
-	tunnel := NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr)
+	tunnel := NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr, s.SoátBot)
 	s.setTunnel(tunnel)
-	if err := tunnel.Start(); err != nil {
+	if _, err := tunnel.chạy(); err != nil {
 		log.Printf("[mkp] không dựng được đường hầm: %v", err)
 	}
 }
@@ -263,12 +246,12 @@ func (s *Server) SetTunnelMode(mode string) error {
 	}
 	var (
 		mới   *Tunnel
-		found <-chan string
+		found <-chan struct{}
 	)
 	switch mode {
 	case TunnelOff, TunnelNamed:
 	case TunnelQuick:
-		mới = NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr)
+		mới = NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr, s.SoátBot)
 		var errRun error
 		if found, errRun = mới.chạy(); errRun != nil {
 			return fmt.Errorf("không bật được đường hầm nhanh, cách công bố đang dùng được giữ nguyên: %w", errRun)
@@ -286,8 +269,16 @@ func (s *Server) SetTunnelMode(mode string) error {
 	s.currentTunnel().Stop()
 	s.setTunnel(mới)
 	if mới != nil {
-		mới.chờĐịaChỉ(found)
+		// Người vận hành vừa bấm và đang đợi địa chỉ hiện ra, thường sau một hai giây.
+		select {
+		case <-found:
+		case <-time.After(25 * time.Second):
+			log.Printf("[mkp] đường hầm đã chạy nhưng chưa in địa chỉ sau 25 giây")
+		}
 	}
+	// Địa chỉ công khai vừa đổi, nên webhook của bot phải trỏ lại. Chạy nền vì nó gọi ra
+	// Telegram.
+	go s.SoátBot()
 	return nil
 }
 

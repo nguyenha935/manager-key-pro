@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 )
@@ -616,4 +620,43 @@ func TestTuyenWidgetCuDaBo(t *testing.T) {
 			t.Errorf("tuyến cũ %s vẫn trả %d", path, code)
 		}
 	}
+}
+
+// TestDuongHamLenThiSoatLaiBot: trong chế độ đường hầm nhanh, địa chỉ công khai chỉ có sau khi
+// cổng đã chạy. Đợi tới lượt soát định kỳ thì nút Telegram ẩn suốt năm phút sau mỗi lần khởi
+// động, và đổi cách công bố thì webhook còn trỏ về địa chỉ cũ.
+func TestDuongHamLenThiSoatLaiBot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cloudflared giả là kịch bản sh")
+	}
+	g := dựngTelegramGiả(t, "bot_thu")
+	h := newHarness(t)
+	càiBot(h, "bot_thu")
+	giả := filepath.Join(t.TempDir(), "cloudflared")
+	if err := os.WriteFile(giả, []byte("#!/bin/sh\nsleep 0.7\necho 'https://moi-len.trycloudflare.com' >&2\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.set(settingTunnelBinary, giả)
+	h.set(settingTunnelMode, TunnelQuick)
+	chờ := func(muốn string) {
+		t.Helper()
+		var có string
+		for hạn := time.Now().Add(5 * time.Second); có != muốn && time.Now().Before(hạn); {
+			time.Sleep(20 * time.Millisecond)
+			g.mu.Lock()
+			có = g.webhook
+			g.mu.Unlock()
+		}
+		if có != muốn {
+			t.Errorf("webhook trỏ về %q, muốn %q", có, muốn)
+		}
+	}
+	h.server.startTunnelIfEnabled()
+	t.Cleanup(func() { h.server.currentTunnel().Stop() })
+	h.server.SoátBot() // lượt soát lúc khởi động: chưa có địa chỉ nào
+	chờ("https://moi-len.trycloudflare.com/user" + đườngWebhookBot)
+	if err := h.server.SetTunnelMode(TunnelNamed); err != nil {
+		t.Fatal(err)
+	}
+	chờ("https://vi-du.test/user" + đườngWebhookBot)
 }
