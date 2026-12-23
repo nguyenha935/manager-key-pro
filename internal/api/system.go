@@ -177,11 +177,10 @@ func settingChange(key string, cũ sql.NullString, mới string) string {
 		}
 		return tên + " (đã đổi)"
 	}
-	trước := "(chưa có)"
-	if cũ.Valid {
-		trước = auditText(cũ.String)
+	if !cũ.Valid {
+		return tên + " (chưa có) → " + auditText(mới)
 	}
-	return tên + " " + trước + " → " + auditText(mới)
+	return tên + " " + cũMới(cũ.String, mới)
 }
 
 // auditText cắt một chuỗi về auditTextMax ký tự và gọi tên chuỗi rỗng.

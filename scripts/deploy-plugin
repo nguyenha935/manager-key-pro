@@ -99,10 +99,10 @@ fi
 say "đổi tên vào chỗ (nguyên tử, inode mới)"
 mv -f "$STAGE.manifest.json" "$LIVE.manifest.json"
 mv -f "$STAGE" "$LIVE"
-ls -la "$LIVE" | sed 's/^/   /'
-
-say "khởi động lại dịch vụ"
+# Không in gì giữa hai lệnh này: phiên SSH vừa đứt thì lệnh in hỏng và kịch bản dừng ở đây.
 systemctl --user restart "$SERVICE"
+say "đã khởi động lại dịch vụ"
+ls -la "$LIVE" | sed 's/^/   /'
 
 say "chờ dịch vụ trả lời (tối đa ${HEALTH_TIMEOUT}s)"
 ok=0

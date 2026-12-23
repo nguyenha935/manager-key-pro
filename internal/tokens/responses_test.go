@@ -72,6 +72,9 @@ func TestDemLenhGoiHam(t *testing.T) {
 			7 + đốiSố},
 		"Gemini mã thoát HTML": {`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"a","args":{"q":"\u003cb\u003e \u0026"}}}]}}]}`,
 			1 + int64(len(`{"q":"<b> &"}`))},
+		// Responses không luồng chỉ có lệnh gọi hàm thì CHƯA đếm. Đếm nó là thu tiền những lượt
+		// đang miễn phí, tức một quyết định về giá.
+		"Responses không luồng": {`{"output":[{"type":"function_call","name":"tim_mon","arguments":"{}"}]}`, 0},
 		// Khung tổng hợp của luồng nhắc lại đối số mà các khung .delta đã mang.
 		"khung tổng hợp":     {`data: {"type":"response.output_item.done","item":{"type":"function_call","name":"tim_mon","arguments":"{}"}}`, 0},
 		"response.completed": {`data: {"type":"response.completed","response":{"output":[{"type":"function_call","name":"tim_mon","arguments":"{}"}]}}`, 0},

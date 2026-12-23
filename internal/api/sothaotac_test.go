@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -330,6 +331,9 @@ func TestSoThaoTacChuDaiKhacOCuoi(t *testing.T) {
 		{đầu + strings.Repeat("a", 300), đầu + strings.Repeat("b", 300),
 			"mô tả …" + strings.Repeat("a", 119) + "… → …" + strings.Repeat("b", 119) + "…"},
 		{"ngắn", đầu, "mô tả ngắn → " + auditText(đầu)},
+		// Chỗ khác nằm ngay ở chỗ cắt.
+		{strings.Repeat("a", 120), strings.Repeat("a", 120) + "KHÔNG", "mô tả … → …KHÔNG"},
+		{strings.Repeat("a", 119), strings.Repeat("a", 119) + "KHÔNG", "mô tả … → …KHÔNG"},
 		{đầu, đầu, "không đổi gì"},
 	} {
 		var đổi sổĐổi
@@ -337,6 +341,15 @@ func TestSoThaoTacChuDaiKhacOCuoi(t *testing.T) {
 		if got := đổi.String(); got != c.muốn {
 			t.Errorf("được %q\nmuốn %q", got, c.muốn)
 		}
+	}
+}
+
+// TestSoThaoTacCaiDatDai: khoá cài đặt dài cũng vậy.
+func TestSoThaoTacCaiDatDai(t *testing.T) {
+	cột := strings.Repeat("cot_dai,", 16)
+	if got, muốn := settingChange("user_log_columns", sql.NullString{String: cột + "rid", Valid: true}, cột+"stream"),
+		"user_log_columns …rid → …stream"; got != muốn {
+		t.Errorf("được %q\nmuốn %q", got, muốn)
 	}
 }
 

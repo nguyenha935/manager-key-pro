@@ -74,7 +74,7 @@
 - **Biểu đồ chia cột theo ngày trên máy người xem.** Biểu đồ 7 và 30 ngày của khách, và khối Hạn mức
   đã dùng 30, 60, 90 ngày, từng cắt ngày theo giờ khác. Ngày không có lượt nào vẫn có chỗ trên biểu đồ.
 - **Trang khách: nút "Tải thêm key" tải thêm key thật**, đăng xuất hỏng thì báo lỗi, đăng nhập luôn vào
-  trang sạch, và máy chủ bận lúc mở trang thì có nút thử lại thay vì mời đăng nhập.
+  trang sạch, trang hỏng vì máy chủ bận thì có nút thử lại, và bấm Sau liền tay ở log dừng ở trang cuối.
 - **Tổng ở trang thống kê cộng đủ mọi nhóm** khi có hơn 200 nhóm; bảng vẫn hiện 200 nhóm đầu.
 - **Câu trả lời Embeddings chỉ mang các trường của khuôn OpenAI**, không lộ nhà cung cấp phía sau và giá
   gốc khi nguồn là một cổng trung gian.

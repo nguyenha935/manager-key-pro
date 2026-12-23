@@ -882,6 +882,8 @@ function pager(trang, tong, coTrang, goiDoi){
     + btn('Trước', 'sm', '', goiDoi+'(-1)', trang <= 1 ? 'disabled' : '')
     + btn('Sau', 'sm', '', goiDoi+'(1)', trang >= soTrang ? 'disabled' : '')+'</div></div>';
 }
+/* Nút lật trang còn bấm được trong lúc chờ máy chủ, nên số trang có thể đã đi quá trang cuối. */
+const trangCuoi = tong => Math.max(1, Math.ceil(Number(tong||0) / CO_TRANG));
 function homeLogPage(d){ homePage = Math.max(1, homePage + d); veLaiHomeLog(); }
 function keyLogPageGo(d){ keyLogPage = Math.max(1, keyLogPage + d); veLaiKeyLog(); }
 function homeRange(r){ statRange = r; route(); }
@@ -950,6 +952,8 @@ async function veLaiHomeLog(){
   const conMoi = luotBang('home-rows')();
   const r = await get('/me/logs?'+homeLogQuery());
   if (!conMoi()) return;
+  const cuoi = trangCuoi(r.total);
+  if (homePage > cuoi){ homePage = cuoi; return veLaiHomeLog(); }
   const host = document.getElementById('home-rows');
   if (host) host.innerHTML = logTable(r.logs||[], _allowed, {empty:'Chưa có request nào'});
   const khoi = document.getElementById('home-pager');
@@ -1025,6 +1029,8 @@ async function veLaiKeyLog(){
   const conMoi = luotBang('key-rows')();
   const r = await get('/me/logs?'+keyLogQuery());
   if (!conMoi()) return;
+  const cuoi = trangCuoi(r.total);
+  if (keyLogPage > cuoi){ keyLogPage = cuoi; return veLaiKeyLog(); }
   const host = document.getElementById('key-rows');
   if (host) host.innerHTML = logTable(r.logs||[], _allowed, {hide:['key'], empty:'Key này chưa có request nào'});
   const khoi = document.getElementById('key-pager');

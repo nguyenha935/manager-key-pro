@@ -68,7 +68,7 @@ NGOAI_LE='<a href="https://t\.me/'
 # nên quét mỗi hai tệp ấy là bỏ sót đúng chỗ một @import hay url(http...) sẽ nằm.
 for page in internal/web/admin.html internal/portal/portal.html internal/webshared/shared.css; do
 	[ -f "$page" ] || continue
-	if grep -nE 'src="http|href="http|@import|//cdn\.|\.src *= *.https?:|\.src *= *..//' "$page" \
+	if grep -nE 'src="http|href="http|@import|url\(["'"'"']?(https?:)?//|//cdn\.|\.src *= *.https?:|\.src *= *..//' "$page" \
 		| grep -vE "$NGOAI_LE"; then
 		echo "   $page tham chiếu tài nguyên ngoài" >&2
 		exit 1
@@ -138,6 +138,9 @@ node scripts/webcheck/mua_xong.js
 
 say "nút Tải thêm key thêm key thật"
 node scripts/webcheck/tai_them_key.js
+
+say "bấm Sau liền tay ở log của khách"
+node scripts/webcheck/trang_log_khach.js
 
 say "biểu đồ chia cột theo múi giờ người xem"
 node scripts/webcheck/mui_gio.js

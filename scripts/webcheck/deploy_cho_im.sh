@@ -67,7 +67,7 @@ GIA
 cat > "$d/bin/mv" <<'GIA'
 #!/usr/bin/env bash
 /bin/mv "$@"
-[ "$NGAT" = 0 ] || [ "${!#}" != "$LIVE" ] || kill -TERM "$PPID"
+[ "$NGAT" = 0 ] || case "${!#}" in "$LIVE" | "$GIA/cpa/cli-proxy-api") kill -TERM "$PPID" ;; esac
 GIA
 printf '#!/bin/sh\nprintf 200\n' > "$d/bin/curl"
 printf '#!/bin/sh\n' > "$d/bin/journalctl"
@@ -165,6 +165,10 @@ ten="thay CPA khi khách đang gọi"
 DANG_CHAY=NULL KHACH_XONG=2 chay 0 cpa/deploy.sh
 canh "$ten: lúc khởi động lại" "$(cat "$d/khoi-dong")" "0 lượt, cu, cpa-moi"
 canh "$ten: bản sao lưu" "$(cat "$cpa"/backups/*/cli-proxy-api)" cpa-cu
+
+ten="bị dừng giữa lúc thay CPA và khởi động lại"
+DANG_CHAY=NULL KHACH_XONG=2 NGAT=1 chay 0 cpa/deploy.sh
+canh "$ten: lúc khởi động lại" "$(cat "$d/khoi-dong")" "0 lượt, cu, cpa-moi"
 
 ten="thay CPA mà khách không dứt"
 DANG_CHAY=NULL HET=1 chay 2 cpa/deploy.sh

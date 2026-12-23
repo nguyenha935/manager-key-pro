@@ -29,17 +29,21 @@ func (s *sổĐổi) ô(tên, cũ, mới string) {
 	if cũ == mới {
 		return
 	}
-	trước, sau := auditText(cũ), auditText(mới)
-	if trước == sau {
-		// Chỉ khác ở sau chỗ cắt: bỏ phần đầu chung để hai vế nói đúng chỗ khác.
-		a, b := []rune(cũ), []rune(mới)
-		chung := 0
-		for chung < min(len(a), len(b)) && a[chung] == b[chung] {
-			chung++
-		}
-		trước, sau = auditText("…"+string(a[chung:])), auditText("…"+string(b[chung:]))
+	*s = append(*s, tên+" "+cũMới(cũ, mới))
+}
+
+// cũMới viết hai giá trị khác nhau của một ô. Chữ dài mà giống nhau quá nửa phần được hiện
+// thì bỏ phần đầu chung, để chỗ khác không nằm sau chỗ cắt.
+func cũMới(cũ, mới string) string {
+	a, b := []rune(cũ), []rune(mới)
+	chung := 0
+	for chung < min(len(a), len(b)) && a[chung] == b[chung] {
+		chung++
 	}
-	*s = append(*s, tên+" "+trước+" → "+sau)
+	if max(len(a), len(b)) > auditTextMax && chung > auditTextMax/2 {
+		cũ, mới = "…"+string(a[chung:]), "…"+string(b[chung:])
+	}
+	return auditText(cũ) + " → " + auditText(mới)
 }
 
 // danhSách so hai danh sách như tập hợp, vì đổi thứ tự không đổi gì. Còn mục chung thì chỉ
