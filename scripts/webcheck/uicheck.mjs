@@ -3726,6 +3726,16 @@ await page.waitForTimeout(2000);
 const tranSys = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 ok('màn hẹp 430px: trang Hệ thống không tràn ngang', tranSys <= 2, `(tràn ${tranSys}px)`);
 await page.screenshot({ path: `${OUT}/07-hep-he-thong.png`, fullPage: true });
+/* Hướng dẫn công bố nằm trong các khối gập, nên phải mở hết ra mới đo được: địa chỉ dài
+ * không có chỗ ngắt trong một khối đang đóng từng làm trang tràn 267px. */
+await page.evaluate(() => sysTabPick('portal'));
+await page.waitForTimeout(2000);
+const tranHD = await page.evaluate(() => {
+  const g = [...document.querySelectorAll('details.guide')];
+  g.forEach(d => { d.open = true; });
+  return { khoi: g.length, tran: document.documentElement.scrollWidth - innerWidth };
+});
+ok('màn hẹp 430px: mở hết hướng dẫn công bố vẫn không tràn ngang', tranHD.khoi > 0 && tranHD.tran <= 2, JSON.stringify(tranHD));
 
 await p2.setViewportSize({ width: 430, height: 900 });
 await p2.reload({ waitUntil: 'networkidle' });
