@@ -9,7 +9,8 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// quét giả một lần quét của đường embeddings trên cấu hình cho trước.
+// quét giả một lần quét của đường embeddings trên cấu hình cho trước, và trả các hàng trang
+// quản trị hiện.
 func quét(t *testing.T, db *store.DB, units []ScanUnit, at int64) map[string]TargetRow {
 	t.Helper()
 	byID := map[string]ScanUnit{}
@@ -30,7 +31,9 @@ func quét(t *testing.T, db *store.DB, units []ScanUnit, at int64) map[string]Ta
 	}
 	out := map[string]TargetRow{}
 	for _, r := range rows {
-		out[r.Provider+"|"+r.Model] = r
+		if r.SeenAt != 0 {
+			out[r.Provider+"|"+r.Model] = r
+		}
 	}
 	return out
 }

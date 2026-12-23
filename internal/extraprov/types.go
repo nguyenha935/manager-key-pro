@@ -177,7 +177,9 @@ func (m ResolvedMember) SwitchID() string {
 // ScanUnit là đơn vị quét và lưu trong extra_targets: một cụm CPA (>=2 khoá
 // cùng chữ ký), một credential CPA đơn lẻ, hoặc một nguồn riêng MKP.
 type ScanUnit struct {
-	UnitID    string
+	UnitID string
+	// ClusterID là mã cụm của khối CPA này, có cả khi khối chỉ còn một khoá.
+	ClusterID string
 	IsCluster bool
 	IsOwn     bool
 	Provider  string

@@ -399,10 +399,12 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 		return nil, &failure{code: code, reason: "nhà cung cấp từ chối kết nối",
 			status: httpStatus, detail: scrub.ScrubError(err.Error())}, v
 	}
+	// Kết nối đứt trong lúc gửi hay ngay sau khi gửi setup của khách thì không nói được là
+	// tại khoá: một setup quá cỡ làm đứt kết nối của mọi khoá nhận nó.
 	if err := conn.Write(dctx, websocket.MessageText, setup); err != nil {
 		_ = conn.CloseNow()
 		return nil, &failure{code: websocket.StatusInternalError, reason: "không gửi được setup",
-			status: http.StatusBadGateway, detail: scrub.ScrubError(err.Error())}, verdictTransient
+			status: http.StatusBadGateway, detail: scrub.ScrubError(err.Error())}, verdictUnclear
 	}
 	typ, first, err := conn.Read(dctx)
 	if err != nil {
@@ -415,6 +417,9 @@ func (sess *session) attempt(ctx context.Context, c candidate, globalProxy strin
 		}
 		v := classifyClose(code, reason)
 		if v == verdictCredential && sess.setup.pointsAway() && extraprov.MemberStatus(http.StatusBadRequest, reason) != http.StatusUnauthorized {
+			v = verdictUnclear
+		}
+		if code < 0 && dctx.Err() == nil {
 			v = verdictUnclear
 		}
 		return nil, &failure{code: forwardable(code), reason: clientReason(code, cleanReason),

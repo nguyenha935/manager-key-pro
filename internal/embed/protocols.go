@@ -162,8 +162,7 @@ const (
 func callMultimodal(ctx context.Context, client *http.Client, endpoint string, c catalog.ConfigCredential,
 	t target, req embedRequest) callResult {
 	if req.items == nil {
-		return callResult{status: http.StatusBadRequest,
-			message: "model này chỉ nhận chữ, ảnh và video, không nhận mảng token hay tài liệu chia đoạn"}
+		return cannotCarry("model này chỉ nhận chữ, ảnh và video, không nhận mảng token hay tài liệu chia đoạn")
 	}
 	var byURL, byData bool
 	inputs := make([]map[string]any, 0, len(req.items))
@@ -174,8 +173,7 @@ func callMultimodal(ctx context.Context, client *http.Client, endpoint string, c
 			case !p.isFile():
 				content = append(content, map[string]string{"type": "text", "text": p.text})
 			case p.kind != kindImage && p.kind != kindVideo:
-				return callResult{status: http.StatusBadRequest,
-					message: "giao thức đa phương thức chỉ chở chữ, ảnh và video, không chở " + p.kind}
+				return cannotCarry("giao thức đa phương thức chỉ chở chữ, ảnh và video, không chở " + p.kind)
 			case p.url != "":
 				byURL = true
 				content = append(content, map[string]string{"type": p.kind + "_url", p.kind + "_url": p.url})
@@ -192,7 +190,7 @@ func callMultimodal(ctx context.Context, client *http.Client, endpoint string, c
 		inputs = append(inputs, map[string]any{"content": content})
 	}
 	if byURL && byData {
-		return callResult{status: http.StatusBadRequest, message: errVoyageShapeMix}
+		return cannotCarry(errVoyageShapeMix)
 	}
 
 	res := callResult{status: http.StatusOK, usage: true}
@@ -269,12 +267,11 @@ func callContextual(ctx context.Context, client *http.Client, endpoint string, c
 			docs = append(docs, d)
 		}
 	case req.items == nil:
-		return callResult{status: http.StatusBadRequest, message: "model này chỉ nhận chữ, không nhận mảng token"}
+		return cannotCarry("model này chỉ nhận chữ, không nhận mảng token")
 	default:
 		for _, it := range req.items {
 			if len(it) != 1 || it[0].isFile() {
-				return callResult{status: http.StatusBadRequest,
-					message: "model theo ngữ cảnh chỉ nhận chữ: chuỗi, mảng chuỗi, hoặc tài liệu chia đoạn"}
+				return cannotCarry("model theo ngữ cảnh chỉ nhận chữ: chuỗi, mảng chuỗi, hoặc tài liệu chia đoạn")
 			}
 			if req.autoChunking() {
 				docs = append(docs, it[0].text)

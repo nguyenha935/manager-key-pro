@@ -508,8 +508,8 @@ nhà dùng khuôn khác.
     đi bằng phần `input_json`. Câu trả lời đổi ngược lại, legend của score lấy
     từ tiêu chí của chính request. Câu `refusal` của OpenAI trả khách 422 kèm
     tên câu bị từ chối, không tính tiền.
-  - Google và OpenAI không chở được ảnh (`assets`) và câu `box`: plugin trả 400
-    nói rõ lý do, không gọi nhà cung cấp.
+  - Google và OpenAI không chở được ảnh (`assets`) và câu `box`: plugin bỏ qua nguồn
+    ấy và thử nguồn khác. Không nguồn nào chở được thì khách nhận 400 nói rõ lý do.
 - **Liệt kê model** (nút *Lấy danh sách model*): `<gốc>/v1/models`, cùng các biến
   thể `?output_modalities=decisions` và `?type=decision`, `<gốc>/models`, và các gốc
   bỏ `/v1` ở cuối hoặc bỏ đoạn `systemone`. Danh sách theo khuôn TypeSafe

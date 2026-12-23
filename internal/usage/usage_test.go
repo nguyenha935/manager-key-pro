@@ -75,6 +75,43 @@ func TestDemBaTrangThai(t *testing.T) {
 	}
 }
 
+// TestTongDemCaNhomNgoaiBang: bảng chỉ hiện 200 nhóm đầu, còn tổng cạnh nó là của mọi nhóm,
+// như biểu đồ. Tổng thiếu thì phần trăm của từng hàng cũng sai theo.
+func TestTongDemCaNhomNgoaiBang(t *testing.T) {
+	db := newUsageDB(t)
+	from := int64(1_000_000_000)
+	kếtCục := []string{"ok", "failed", "canceled"}
+	for i := range 230 {
+		id := fmt.Sprint("r", i)
+		if _, err := db.SQL().Exec(`
+			INSERT INTO requests (request_id, key_id, user_id, model_requested, model_resolved,
+				started_at, finalized_at, outcome, selected_auth_id)
+			VALUES (?, 'k1', 'u1', 'm', 'm', ?, ?, ?, ?)`, id, from, from, kếtCục[i%3], fmt.Sprint("cre", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL().Exec(`
+			INSERT INTO settlements (request_id, attempt_key, key_id, user_id, kind, uncached_input, output,
+				total_tokens, cost_micro, settled_at)
+			VALUES (?, 'served', 'k1', 'u1', 'served', 3, 4, 7, 5, ?)`, id, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cond := "started_at >= ? AND started_at <= ?"
+	rows, tot, err := GroupRows(db, groups["provider_key"].Expr, "provider_key", cond, []any{from, from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	muốn := Totals{Requests: 230, Tokens: 230 * 7, InTok: 230 * 3, OutTok: 230 * 4, Credit: 230 * 5,
+		Failed: 77, Canceled: 76, Groups: 230}
+	if tot != muốn || len(rows) != maxRows {
+		t.Errorf("bảng %d hàng, tổng %+v; muốn %d hàng, %+v", len(rows), tot, maxRows, muốn)
+	}
+	if rows, tot, err = GroupRows(db, groups["provider_key"].Expr, "provider_key", cond, []any{1, 2}); err != nil ||
+		len(rows) != 0 || tot != (Totals{}) {
+		t.Errorf("khoảng trống ra %d hàng, tổng %+v, lỗi %v", len(rows), tot, err)
+	}
+}
+
 // TestMotKeyChiDemCuaKeyAy: hỏi bằng cả mã người lẫn mã key (trang Key của
 // cổng người dùng) thì mốc tự chọn và con số "toàn thời gian" là của KEY ẤY.
 // Bản trước lấy user_id trước: key ít dùng nhận mốc 1 giờ trống trơn vì key

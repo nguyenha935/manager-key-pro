@@ -83,6 +83,9 @@ func (s *Service) Overview() (Overview, error) {
 	}
 	now := store.Now()
 	for _, r := range rows {
+		if r.SeenAt == 0 {
+			continue // đang vắng mặt, xem extraprov.ListTargets
+		}
 		v := TargetView{
 			CredentialID:  r.UnitID,
 			Label:         labels[r.UnitID],

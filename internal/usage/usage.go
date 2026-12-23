@@ -165,7 +165,7 @@ type Row struct {
 	LastUsed int64  `json:"last_used"`
 }
 
-// Totals là tổng của mọi hàng trong khoảng.
+// Totals là tổng của mọi nhóm trong khoảng, xem GroupRows.
 type Totals struct {
 	Requests int64 `json:"requests"`
 	Tokens   int64 `json:"tokens"`
@@ -389,21 +389,27 @@ func Buckets(db *store.DB, cond string, args []any, from, bucketMs int64,
 	return out, nil
 }
 
-// GroupRows dựng bảng xếp hạng nhóm và tổng của nó.
+// GroupRows dựng bảng xếp hạng nhóm và tổng của MỌI nhóm trong khoảng, kể cả nhóm không
+// lọt vào bảng. Hàm cửa sổ tính trước khi LIMIT cắt, nên một lần đọc ra được cả hai.
 func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Totals, error) {
 	var totals Totals
 	rows, errQuery := db.SQL().Query(`
-		SELECT `+expr+` AS g,
-			COUNT(1),
-			COALESCE(SUM(settled_tokens), 0),
-			COALESCE(SUM(settled_input), 0),
-			COALESCE(SUM(settled_output), 0),
-			COALESCE(SUM(cost_micro), 0),
-			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
-			MAX(started_at)
-		  FROM request_view WHERE `+cond+`
-		 GROUP BY g ORDER BY 2 DESC LIMIT `+fmt.Sprint(maxRows), args...)
+		WITH nhom AS (
+			SELECT `+expr+` AS g,
+				COUNT(1) AS n,
+				COALESCE(SUM(settled_tokens), 0) AS tokens,
+				COALESCE(SUM(settled_input), 0) AS vao,
+				COALESCE(SUM(settled_output), 0) AS ra,
+				COALESCE(SUM(cost_micro), 0) AS cost,
+				COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0) AS failed,
+				COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0) AS canceled,
+				MAX(started_at) AS last
+			  FROM request_view WHERE `+cond+`
+			 GROUP BY g)
+		SELECT g, n, tokens, vao, ra, cost, failed, canceled, last,
+			COUNT(1) OVER (), SUM(n) OVER (), SUM(tokens) OVER (), SUM(vao) OVER (), SUM(ra) OVER (),
+			SUM(cost) OVER (), SUM(failed) OVER (), SUM(canceled) OVER ()
+		  FROM nhom ORDER BY n DESC LIMIT `+fmt.Sprint(maxRows), args...)
 	if errQuery != nil {
 		return nil, totals, fmt.Errorf("đọc bảng xếp hạng: %w", errQuery)
 	}
@@ -414,18 +420,13 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 		var r Row
 		var last sql.NullInt64
 		if errScan := rows.Scan(&r.Key, &r.Requests, &r.Tokens, &r.InTok, &r.OutTok,
-			&r.Credit, &r.Failed, &r.Canceled, &last); errScan != nil {
+			&r.Credit, &r.Failed, &r.Canceled, &last,
+			&totals.Groups, &totals.Requests, &totals.Tokens, &totals.InTok, &totals.OutTok,
+			&totals.Credit, &totals.Failed, &totals.Canceled); errScan != nil {
 			return nil, totals, fmt.Errorf("đọc hàng xếp hạng: %w", errScan)
 		}
 		r.LastUsed = last.Int64
 		out = append(out, r)
-		totals.Requests += r.Requests
-		totals.Tokens += r.Tokens
-		totals.InTok += r.InTok
-		totals.OutTok += r.OutTok
-		totals.Credit += r.Credit
-		totals.Failed += r.Failed
-		totals.Canceled += r.Canceled
 	}
 	if errRows := rows.Err(); errRows != nil {
 		return nil, totals, fmt.Errorf("duyệt bảng xếp hạng: %w", errRows)
@@ -439,7 +440,6 @@ func GroupRows(db *store.DB, expr, group, cond string, args []any) ([]Row, Total
 	for i := range out {
 		out[i].Label, out[i].Sub = Label(db, group, out[i].Key)
 	}
-	totals.Groups = len(out)
 	return out, totals, nil
 }
 

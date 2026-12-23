@@ -36,6 +36,12 @@ type callResult struct {
 	note string
 	// pointsAway: request của khách trỏ tới một tệp ở chỗ khác, xem extraprov.VerdictOf.
 	pointsAway bool
+	// local: plugin từ chối trước khi gửi vì giao thức không chở được request.
+	local bool
+}
+
+func cannotCarry(message string) callResult {
+	return callResult{status: http.StatusBadRequest, message: message, local: true}
 }
 
 func (r callResult) ok() bool { return r.status == http.StatusOK && r.vectors > 0 }
@@ -141,9 +147,15 @@ func callOpenAI(ctx context.Context, client *http.Client, endpoint string, c cat
 		return callResult{status: status, message: "phản hồi không có vector nào"}
 	}
 	res := callResult{status: status, vectors: len(data), dims: dimsOf(data[0].Embedding)}
+	// Dựng lại câu trả lời từ các trường của khuôn OpenAI: nguồn là một cổng trung gian thì
+	// thân của nó còn mang tên nhà cung cấp phía sau và giá gốc.
+	reply := map[string]any{"data": doc["data"], "model": t.Model}
+	if object, ok := doc["object"]; ok {
+		reply["object"] = object
+	}
 	var usage struct {
-		Prompt *int64 `json:"prompt_tokens"`
-		Total  *int64 `json:"total_tokens"`
+		Prompt *int64 `json:"prompt_tokens,omitempty"`
+		Total  *int64 `json:"total_tokens,omitempty"`
 	}
 	if u, ok := doc["usage"]; ok && json.Unmarshal(u, &usage) == nil {
 		// prompt_tokens là lời khai chuẩn; vài hãng (Jina, Voyage) chỉ khai
@@ -154,9 +166,11 @@ func callOpenAI(ctx context.Context, client *http.Client, endpoint string, c cat
 		case usage.Total != nil && *usage.Total > 0:
 			res.tokens, res.usage = *usage.Total, true
 		}
+		if usage.Prompt != nil || usage.Total != nil {
+			reply["usage"] = usage
+		}
 	}
-	doc["model"], _ = json.Marshal(t.Model)
-	res.body, _ = json.Marshal(doc)
+	res.body, _ = json.Marshal(reply)
 	return res
 }
 
@@ -195,8 +209,7 @@ func dimsOf(raw json.RawMessage) int {
 func callGemini(ctx context.Context, client *http.Client, endpoint string, c catalog.ConfigCredential,
 	t target, req embedRequest) callResult {
 	if req.items == nil {
-		return callResult{status: http.StatusBadRequest,
-			message: "model này chỉ nhận chữ và tệp, không nhận mảng token hay tài liệu chia đoạn"}
+		return cannotCarry("model này chỉ nhận chữ và tệp, không nhận mảng token hay tài liệu chia đoạn")
 	}
 	headers := headersOf(c, map[string]string{"x-goog-api-key": c.APIKey})
 	data := make([]map[string]any, 0, len(req.items))

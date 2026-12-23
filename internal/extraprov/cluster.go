@@ -99,10 +99,10 @@ func BuildCPAScanUnits(host catalog.HostCredentials) []ScanUnit {
 	out := make([]ScanUnit, 0, len(buckets))
 	for _, b := range buckets {
 		first := b.creds[0]
-		unitID := first.ID
+		unitID, clusterID := first.ID, clusterPrefix+first.Provider+":"+b.sig
 		isCluster := len(b.creds) >= 2
 		if isCluster {
-			unitID = clusterPrefix + first.Provider + ":" + b.sig
+			unitID = clusterID
 		}
 		pri := first.Priority
 		members := make([]ResolvedMember, 0, len(b.creds))
@@ -125,6 +125,7 @@ func BuildCPAScanUnits(host catalog.HostCredentials) []ScanUnit {
 		}
 		out = append(out, ScanUnit{
 			UnitID:    unitID,
+			ClusterID: clusterID,
 			IsCluster: isCluster,
 			IsOwn:     false,
 			Provider:  first.Provider,
@@ -330,18 +331,21 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 		return SyncResult{}, fmt.Errorf("chưa có kết nối cơ sở dữ liệu")
 	}
 	var res SyncResult
-	staying := make(map[[2]string]bool, len(desired))
-	for _, d := range desired {
-		staying[[2]string{d.UnitID, d.Model}] = true
-	}
 	errTx := db.Tx(func(tx *sql.Tx) error {
+		rows, errRows := loadSwitches(tx, kind)
+		if errRows != nil {
+			return errRows
+		}
+		plan := planSwitches(rows, desired, unitsByID)
 		for _, d := range desired {
-			var oldUpstream, oldDialect, oldRawDisabled string
+			sw := plan.now[[2]string{d.UnitID, d.Model}]
+			enabled, disabled := boolToInt(!sw.off), encodeDisabledMembers(sw.disabled)
+			var oldUpstream, oldDialect string
 			errExist := tx.QueryRow(`
-				SELECT upstream, dialect, disabled_members
+				SELECT upstream, dialect
 				  FROM extra_targets
 				 WHERE kind = ? AND unit_id = ? AND model = ?`,
-				kind, d.UnitID, d.Model).Scan(&oldUpstream, &oldDialect, &oldRawDisabled)
+				kind, d.UnitID, d.Model).Scan(&oldUpstream, &oldDialect)
 
 			if errors.Is(errExist, sql.ErrNoRows) {
 				state := StatePending
@@ -351,65 +355,32 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 				var stateAt int64
 				var httpStatus, dims, usageRep int
 				var detail string
-				enabled := 1
-				var disabledMembers []string
 				var okLegacyUnitID string
 
 				if u, hasU := unitsByID[d.UnitID]; hasU && u.IsCluster && !u.IsOwn {
 					type leg struct {
 						unitID, upstream, dialect, state, detail string
 						stateAt                                  int64
-						httpStatus, dims, usageRep, enabled      int
+						httpStatus, dims, usageRep               int
 					}
-					var legs []leg
 					for _, m := range u.Members {
 						var l leg
 						errL := tx.QueryRow(`
-							SELECT unit_id, upstream, dialect, state, state_at, http_status, detail, dims, usage_reported, enabled
+							SELECT unit_id, upstream, dialect, state, state_at, http_status, detail, dims, usage_reported
 							  FROM extra_targets
 							 WHERE kind = ? AND unit_id = ? AND model = ?`,
 							kind, m.ID, d.Model).Scan(
 							&l.unitID, &l.upstream, &l.dialect, &l.state, &l.stateAt,
-							&l.httpStatus, &l.detail, &l.dims, &l.usageRep, &l.enabled)
-						if errL == nil {
-							legs = append(legs, l)
+							&l.httpStatus, &l.detail, &l.dims, &l.usageRep)
+						if errL == nil && l.state == StateOK && l.upstream == d.Upstream && l.dialect == d.Dialect && l.stateAt >= stateAt {
+							state = StateOK
+							stateAt = l.stateAt
+							httpStatus = l.httpStatus
+							detail = l.detail
+							dims = l.dims
+							usageRep = l.usageRep
+							okLegacyUnitID = l.unitID
 						}
-					}
-					if len(legs) > 0 {
-						enabled = 0
-						for _, l := range legs {
-							if l.enabled == 1 {
-								enabled = 1
-							}
-						}
-						if enabled == 1 {
-							for _, l := range legs {
-								if l.enabled == 0 {
-									disabledMembers = append(disabledMembers, l.unitID)
-								}
-							}
-						}
-						for _, l := range legs {
-							if l.state == StateOK && l.upstream == d.Upstream && l.dialect == d.Dialect && l.stateAt >= stateAt {
-								state = StateOK
-								stateAt = l.stateAt
-								httpStatus = l.httpStatus
-								detail = l.detail
-								dims = l.dims
-								usageRep = l.usageRep
-								okLegacyUnitID = l.unitID
-							}
-						}
-					}
-				}
-				if u, hasU := unitsByID[d.UnitID]; hasU && !u.IsOwn && enabled == 1 && len(disabledMembers) == 0 {
-					off, members, errOff := inheritedSwitch(tx, kind, d, u, at, staying)
-					if errOff != nil {
-						return errOff
-					}
-					disabledMembers = members
-					if off {
-						enabled = 0
 					}
 				}
 
@@ -419,7 +390,7 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 						 state, state_at, http_status, detail, dims, usage_reported, enabled, disabled_members, seen_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					kind, d.UnitID, d.Model, d.Upstream, d.Provider, d.Dialect, d.DetectedBy,
-					state, stateAt, httpStatus, detail, dims, usageRep, enabled, encodeDisabledMembers(disabledMembers), at); err != nil {
+					state, stateAt, httpStatus, detail, dims, usageRep, enabled, disabled, at); err != nil {
 					return fmt.Errorf("chèn extra_targets (%s,%s,%s): %w", kind, d.UnitID, d.Model, err)
 				}
 				if okLegacyUnitID != "" {
@@ -440,17 +411,6 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 				return fmt.Errorf("đọc extra_targets: %w", errExist)
 			}
 
-			curDisabled := parseDisabledMembers(oldRawDisabled)
-			var prunedDisabled []string
-			if u, hasU := unitsByID[d.UnitID]; hasU {
-				for _, mid := range curDisabled {
-					// Khoá mượn của nguồn riêng biến mất khi nguồn cho mượn tắt, rồi về
-					// lại với đúng mã ấy: bỏ mã nó ở đây là bật lại khoá đã tắt.
-					if u.IsOwn || u.ContainsMember(mid) {
-						prunedDisabled = append(prunedDisabled, mid)
-					}
-				}
-			}
 			if oldUpstream != d.Upstream || oldDialect != d.Dialect {
 				state := StatePending
 				if d.Dialect == "" {
@@ -460,10 +420,10 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 					UPDATE extra_targets
 					   SET upstream = ?, provider = ?, dialect = ?, detected_by = ?,
 					       state = ?, state_at = 0, http_status = 0, detail = '', dims = 0, usage_reported = 0,
-					       disabled_members = ?, seen_at = ?
+					       enabled = ?, disabled_members = ?, seen_at = ?
 					 WHERE kind = ? AND unit_id = ? AND model = ?`,
 					d.Upstream, d.Provider, d.Dialect, d.DetectedBy,
-					state, encodeDisabledMembers(prunedDisabled), at,
+					state, enabled, disabled, at,
 					kind, d.UnitID, d.Model); err != nil {
 					return err
 				}
@@ -474,9 +434,9 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 			} else {
 				if _, err := tx.Exec(`
 					UPDATE extra_targets
-					   SET provider = ?, detected_by = ?, disabled_members = ?, seen_at = ?
+					   SET provider = ?, detected_by = ?, enabled = ?, disabled_members = ?, seen_at = ?
 					 WHERE kind = ? AND unit_id = ? AND model = ?`,
-					d.Provider, d.DetectedBy, encodeDisabledMembers(prunedDisabled), at,
+					d.Provider, d.DetectedBy, enabled, disabled, at,
 					kind, d.UnitID, d.Model); err != nil {
 					return err
 				}
@@ -484,15 +444,9 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 			res.Updated++
 		}
 
-		if errKeep := keepOwnSwitches(tx, kind, unitsByID, at); errKeep != nil {
-			return errKeep
-		}
-		delRes, errDel := tx.Exec(`DELETE FROM extra_targets WHERE kind = ? AND seen_at < ?`, kind, at)
-		if errDel != nil {
-			return errDel
-		}
-		if n, _ := delRes.RowsAffected(); n > 0 {
-			res.Removed = int(n)
+		var errDrop error
+		if res.Removed, errDrop = dropUnseen(tx, kind, plan.unseen, unitsByID); errDrop != nil {
+			return errDrop
 		}
 		if _, err := tx.Exec(`
 			DELETE FROM extra_protocols
@@ -512,89 +466,6 @@ func SyncTargets(db *store.DB, kind string, desired []DesiredTarget, unitsByID m
 	}
 	res.Total = len(desired)
 	return res, nil
-}
-
-// inheritedSwitch đọc công tắc của người vận hành trên hàng mà đơn vị CPA mới này
-// thay thế.
-//
-// Mã của một cụm CPA băm từ chính khối cấu hình của nó, nên thêm một model, một bí
-// danh hay một header là mọi hàng của khối ấy thành hàng mới. Không thừa hưởng thì
-// model đã tắt tự bật lại và lưu lượng quay về credential người vận hành đã loại.
-//
-// Hàng bị thay là hàng cùng nhà cung cấp, cùng model mà lần quét này không còn thấy.
-// Cụm mới đã có hàng tiền thân (một cụm, hay chính khoá của nó) thì hàng của một khoá LẺ
-// ngoài cụm không kéo cụm tắt theo. Còn lại không tách được hàng nào của khối nào thì tắt
-// thắng, vì một model tắt nhầm nhìn thấy được trên trang và bật lại được, còn tiền đã
-// tiêu trên credential đã loại thì không lấy lại được.
-func inheritedSwitch(tx *sql.Tx, kind string, d DesiredTarget, u ScanUnit, at int64, staying map[[2]string]bool) (off bool, disabled []string, err error) {
-	rows, err := tx.Query(`
-		SELECT unit_id, enabled, disabled_members FROM extra_targets
-		 WHERE kind = ? AND model = ? AND provider = ? AND seen_at < ?`, kind, d.Model, d.Provider, at)
-	if err != nil {
-		return false, nil, fmt.Errorf("đọc công tắc cũ của %s: %w", d.Model, err)
-	}
-	defer func() { _ = rows.Close() }()
-	var offUnits []string
-	explained := false
-	for rows.Next() {
-		var unitID, raw string
-		var enabled int
-		if err = rows.Scan(&unitID, &enabled, &raw); err != nil {
-			return false, nil, fmt.Errorf("đọc công tắc cũ của %s: %w", d.Model, err)
-		}
-		if staying[[2]string{unitID, d.Model}] {
-			continue
-		}
-		explained = explained || (u.IsCluster && strings.HasPrefix(unitID, clusterPrefix)) || u.ContainsMember(unitID)
-		if enabled == 0 {
-			offUnits = append(offUnits, unitID)
-		}
-		for _, id := range parseDisabledMembers(raw) {
-			if u.ContainsMember(id) {
-				disabled = append(disabled, id)
-			}
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return false, nil, fmt.Errorf("duyệt công tắc cũ của %s: %w", d.Model, err)
-	}
-	for _, id := range offUnits {
-		loneStranger := !strings.HasPrefix(id, clusterPrefix) && !u.ContainsMember(id)
-		off = off || !explained || !loneStranger
-	}
-	return off || (len(disabled) > 0 && len(ActiveMembers(u, disabled)) == 0), disabled, nil
-}
-
-// keepOwnSwitches giữ hàng có công tắc của nguồn riêng còn khai mà lần quét này không
-// thấy: nguồn đang tắt, hay khoá mượn của nó đang tắt. Bật nguồn lại thì công tắc vẫn
-// như người vận hành để.
-func keepOwnSwitches(tx *sql.Tx, kind string, unitsByID map[string]ScanUnit, at int64) error {
-	rows, err := tx.Query(`SELECT id FROM extra_sources WHERE kind = ?`, kind)
-	if err != nil {
-		return fmt.Errorf("đọc nguồn riêng: %w", err)
-	}
-	var hidden []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("đọc nguồn riêng: %w", err)
-		}
-		if _, seen := unitsByID[id]; !seen {
-			hidden = append(hidden, id)
-		}
-	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
-		return fmt.Errorf("duyệt nguồn riêng: %w", err)
-	}
-	for _, id := range hidden {
-		if _, err = tx.Exec(`
-			UPDATE extra_targets SET seen_at = ?
-			 WHERE kind = ? AND unit_id = ? AND (enabled = 0 OR disabled_members NOT IN ('', '[]'))`, at, kind, id); err != nil {
-			return fmt.Errorf("giữ công tắc của nguồn %s: %w", id, err)
-		}
-	}
-	return nil
 }
 
 // SetMemberEnabled bật hoặc tắt đúng MỘT khoá của đơn vị cho một model.
@@ -635,7 +506,10 @@ func SetEnabled(db *store.DB, kind string, units []ScanUnit, id, model string, e
 				curDis := parseDisabledMembers(rawDisabled)
 				for _, u := range units {
 					if u.UnitID == id && len(u.Members) > 0 && len(ActiveMembers(u, curDis)) == 0 {
-						nextDisabled = "[]"
+						// Khoá đang vắng mặt không có trên trang, nên không phải thứ vừa được bật.
+						nextDisabled = encodeDisabledMembers(slices.DeleteFunc(curDis, func(x string) bool {
+							return slices.ContainsFunc(u.Members, func(m ResolvedMember) bool { return m.SwitchID() == x })
+						}))
 						break
 					}
 				}
@@ -805,8 +679,10 @@ func UpdateTargetOutcome(db *store.DB, kind, unitID, model, state string, httpSt
 	})
 }
 
-// ListTargets đọc mọi hàng extra_targets thuộc kind, trừ hàng của nguồn riêng đang
-// tắt: hàng ấy chỉ ở lại để giữ công tắc, xem keepOwnSwitches.
+// ListTargets đọc mọi hàng extra_targets thuộc kind, trừ hàng của nguồn riêng đang tắt.
+//
+// Hàng đang vắng mặt (SeenAt = 0, xem switches.go) vẫn được trả: đơn vị vừa về mà chưa tới
+// lượt quét thì đường phục vụ phải thấy công tắc ấy. Trang quản trị bỏ qua chúng.
 func ListTargets(db *store.DB, kind string) ([]TargetRow, error) {
 	if db == nil {
 		return nil, nil

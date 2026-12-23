@@ -156,6 +156,9 @@ func (s *Service) Overview() (Overview, error) {
 	if rows, errT := extraprov.ListTargets(s.DB, extraprov.KindLive); errT == nil {
 		protos, _ := extraprov.ListProtocols(s.DB, extraprov.KindLive)
 		for _, tr := range rows {
+			if tr.SeenAt == 0 {
+				continue // đang vắng mặt, xem extraprov.ListTargets
+			}
 			u, hasUnit := unitByID[tr.UnitID]
 			kind := ""
 			lbl := labels[tr.UnitID]

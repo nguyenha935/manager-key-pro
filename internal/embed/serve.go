@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -214,7 +215,7 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 	tried := map[string]bool{}
 	var last *served
 	var soonest int64
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := 0; attempt < maxAttempts; {
 		now := store.Now()
 		var list, missed []scheduler.Candidate
 		byID := map[string]candidate{}
@@ -289,6 +290,9 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 				break
 			}
 		}
+		if slices.ContainsFunc(calls, func(c protocolResult) bool { return !c.res.local }) {
+			attempt++
+		}
 		best, verdict := overall(calls, false)
 		res := best.res
 		if verdict == verdictOK {
@@ -338,12 +342,16 @@ func (s *Service) serve(ctx context.Context, req embedRequest, refs []string, ke
 		if verdict == verdictUnclear && res.pointsAway {
 			failed.message += "; kiểm lại địa chỉ tệp trong request có mở được không"
 		}
-		last = &failed
+		// Câu từ chối của plugin không che lỗi thật của một nguồn đã gọi.
+		if last == nil || !res.local {
+			last = &failed
+		}
 		if d := extraprov.RestFor(verdict, res.status, res.retryAfter, len(list) == 1); d > 0 {
 			s.rest(c.cred.ID, d)
 			s.misses.Dead(c.t.CredentialID, c.cred.ID, res.status, d)
 		}
-		if verdict == verdictClient {
+		// Plugin từ chối vì giao thức của nguồn này không chở được request thì thử nguồn khác.
+		if verdict == verdictClient && !res.local {
 			return failed
 		}
 		if ctx.Err() != nil {

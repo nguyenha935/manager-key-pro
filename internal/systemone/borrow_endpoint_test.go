@@ -82,6 +82,20 @@ func TestDecisionMuonKhoaGeminiGoiDungNhaDungKieu(t *testing.T) {
 	if res := s.call(context.Background(), ups[0], "gemini-decision-1", req); !res.answered {
 		t.Fatalf("gọi thật qua khoá mượn không có câu trả lời: %+v", res)
 	}
+	// Trang hiện đúng đường các lượt gọi đang dùng, dù nguồn để trống Base URL.
+	shown, err := s.Sources()
+	if err != nil || len(shown) != 1 {
+		t.Fatalf("đọc nguồn: %+v %v", shown, err)
+	}
+	again, err := s.SaveSource(SourceInput{ID: saved.ID, Name: saved.Name, BorrowRefs: []string{"gemini"}, Models: saved.Models})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, rt := range map[string]Route{"danh sách nguồn": shown[0].Route, "nguồn vừa lưu": again.Route} {
+		if rt.CallURL != gemini.URL+"/v1beta/decisions" || rt.CallState != RouteOK {
+			t.Errorf("%s: đường hiện ra %+v, muốn đường vừa gọi được", where, rt)
+		}
+	}
 	list, err := s.FetchModels(context.Background(), extraprov.FetchModelsRequest{BorrowRefs: []string{"gemini"}})
 	if err != nil || len(list.Models) != 1 || list.Models[0].ID != "gemini-decision-1" {
 		t.Fatalf("lấy danh sách theo khoá mượn: %+v %v", list, err)

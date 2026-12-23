@@ -188,3 +188,55 @@ func TestTênTiêuĐềKhôngPhânBiệtHoaThường(t *testing.T) {
 		t.Errorf("ra %v phần trăm, muốn 55", pct)
 	}
 }
+
+// Mốc làm mới đọc không ra thì con số "đã cạn" đứng nguyên một ngày và chặn oan credential,
+// nên mọi cách viết "còn bao lâu nữa" đều phải đọc được. "Còn 0 giây" là làm mới ngay bây
+// giờ, khác với không khai mốc nào.
+func TestĐọcMọiCáchViếtThờiGianCònLại(t *testing.T) {
+	now := int64(1_790_000_000_000)
+	for raw, muốn := range map[string]int64{
+		"0":                    now,
+		"1.5":                  now + 1500,
+		"25":                   now + 25_000,
+		"6m0s":                 now + 360_000,
+		"0s":                   now,
+		"2026-10-01T10:00:00Z": ParseResetTime("2026-10-01T10:00:00Z"),
+		"1790000100":           now + 100_000,
+		"":                     0,
+		"không đọc được":       0,
+		"-3":                   0,
+		"-3s":                  0,
+		"NaN":                  0,
+		"inf":                  0,
+	} {
+		obs := FromHeaders(map[string][]string{
+			"Anthropic-Ratelimit-Requests-Limit":     {"600"},
+			"Anthropic-Ratelimit-Requests-Remaining": {"0"},
+			"Anthropic-Ratelimit-Requests-Reset":     {raw},
+		}, now)
+		if len(obs) != 1 {
+			t.Fatalf("%q: ra %d quan sát, muốn 1", raw, len(obs))
+		}
+		if obs[0].ResetAt != muốn {
+			t.Errorf("%q: mốc làm mới %d, muốn %d", raw, obs[0].ResetAt, muốn)
+		}
+		if raw == "0" && !obs[0].Stale(now) {
+			t.Error("hạn mức làm mới ngay bây giờ mà con số cũ vẫn còn hiệu lực")
+		}
+	}
+
+	codex := FromHeaders(map[string][]string{
+		"X-Codex-Primary-Used-Percent":        {"100"},
+		"X-Codex-Primary-Window-Minutes":      {"300"},
+		"X-Codex-Primary-Reset-After-Seconds": {"0"},
+	}, now)
+	if len(codex) != 1 || codex[0].ResetAt != now {
+		t.Errorf("tiêu đề codex còn 0 giây: %+v, muốn mốc %d", codex, now)
+	}
+	if got := codexReset(&codexWindow{ResetAfterSeconds: SốKhai{Có: true}}, now); got != now {
+		t.Errorf("API codex còn 0 giây ra mốc %d, muốn %d", got, now)
+	}
+	if got := codexReset(&codexWindow{}, now); got != 0 {
+		t.Errorf("API codex không khai mốc mà ra %d", got)
+	}
+}

@@ -214,7 +214,7 @@ func (s *Service) SaveSource(in SourceInput) (Source, error) {
 		return Source{}, fmt.Errorf("khoá mã hoá của plugin không dùng được, không lưu được khoá riêng")
 	}
 
-	host, _ := s.hostCredentials()
+	host, hostErr := s.hostCredentials()
 	saved, err := extraprov.SaveSource(s.DB, s.Secret, extraprov.KindSystemOne, toExtraInput(in), extraprov.SaveOptions{
 		Host:           &host,
 		DefaultBaseURL: DefaultBaseURL,
@@ -231,10 +231,22 @@ func (s *Service) SaveSource(in SourceInput) (Source, error) {
 	}
 	extraprov.EnrichSourceView(s.DB, s.Secret, host, s.accountLabels(), &saved)
 	out := fromExtraSource(saved)
-	if rt, ok := s.route(saved.ID, saved.BaseURL); ok {
-		out.Route = rt
-	}
+	ups, _ := s.upstreamsOfSource(saved, host, hostErr)
+	out.Route = s.routeShown(out, ups)
 	return out, nil
+}
+
+// routeShown là đường đã dò để hiện trên trang: đúng đường các lượt gọi đang dùng. Nguồn
+// mượn khoá để trống Base URL, và khoá có khi mang địa chỉ riêng, nên không tra được bằng
+// địa chỉ đã lưu. Nguồn không còn khoá nào gọi được thì mới tra theo địa chỉ ấy.
+func (s *Service) routeShown(src Source, ups []upstream) Route {
+	for _, u := range ups {
+		if u.Route != nil {
+			return *u.Route
+		}
+	}
+	rt, _ := s.route(src.ID, src.BaseURL)
+	return rt
 }
 
 // DeleteSource xoá một nguồn khỏi extra_sources/extra_source_keys và xoá đường đã dò.
@@ -472,9 +484,7 @@ func (s *Service) Sources() ([]Source, error) {
 			srcs[i].Error = why
 		}
 		item := fromExtraSource(srcs[i])
-		if rt, ok := s.route(item.ID, item.BaseURL); ok {
-			item.Route = rt
-		}
+		item.Route = s.routeShown(item, ups)
 		if len(ups) > 0 {
 			allCooling := true
 			var soonest int64
