@@ -5275,9 +5275,10 @@ function apiAddressRow(p, apiPort, apiAddr, s){
   const mode = p.tunnel_mode || 'off';
   let url = '', note = '';
   if (!apiPort) note = 'Chưa đọc được cổng API vì chưa tìm thấy config.yaml của CPA (tab Đường dẫn).';
+  else if (mode === 'named' && duongTrang(p) === '/') note = 'Trang người dùng nằm ở gốc (/) nên chiếm trọn tên miền này. API cần một tên miền riêng, hoặc đổi Đường dẫn sang /user.';
   else if (mode === 'named' && s.portal_public_url){ url = originOf(s.portal_public_url)+'/v1'; note = 'Đúng khi tên miền chia đường như mẫu bên dưới: '+duongTrang(p)+' về trang người dùng, mọi đường khác về CPA.'; }
   else if (mode === 'quick') note = 'Đường hầm nhanh chỉ công bố trang người dùng, không công bố API. Khách cần một tên miền cho API, xem hướng dẫn bên dưới.';
-  else { url = 'http://'+(/^127\./.test(apiAddr||'127.') ? '<IP máy chủ>:'+apiPort : apiAddr)+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
+  else { url = 'http://'+(/^(127\.|localhost:|\[::1\])/i.test(apiAddr||'127.') ? '<IP máy chủ>:'+apiPort : apiAddr)+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
   return sectionHead('Địa chỉ API cho khách', '', '', '', 'ok', true)
     + '<div class="pubbox"><span class="url">'+esc(url||'-')+'</span>'+(url && !url.includes('<') ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">'+esc(note)+' Đây là base URL khách điền vào client, kèm key do plugin cấp.</span>';
@@ -5364,20 +5365,20 @@ async function sysPortal(s){
   if (!r.listening) return '<div class="note warn">Cổng người dùng đang tắt: portal_listen trống trong cấu hình plugin của CPA. Bật lại rồi khởi động lại CPA thì user có chỗ xem hạn mức, log và mua gói.</div>';
   const mode = p.tunnel_mode || 'off';
   _ptMode = mode;
-  const src = mode === 'named' ? 'tên miền tuỳ chỉnh' : mode === 'quick' ? (p.tunnel_up ? 'Cloudflare Quick Tunnel' : 'tunnel chưa lên, tạm dùng cổng nội bộ') : 'cổng nội bộ';
+  const src = mode === 'named' ? 'tên miền tuỳ chỉnh' : mode === 'quick' ? (p.tunnel_url ? 'Cloudflare Quick Tunnel' : 'tunnel chưa lên, tạm dùng cổng nội bộ') : 'cổng nội bộ';
   /* Chọn một cách công bố chỉ đổi bản nháp; bấm Lưu mới gọi máy chủ. Bản
    * trước áp dụng ngay khi bấm, nên đổi qua đổi lại là tunnel bật tắt liên tục. */
   const opt = (v, title, desc, extra) => '<div class="opt'+(mode === v ? ' on' : '')+'" data-mode="'+v+'" onclick="ptPick(\''+v+'\')"><input type="radio" name="pt-mode"'+(mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra ? '<div style="margin-top:8px" onclick="event.stopPropagation()">'+extra+'</div>' : '')+'</div>'+(mode === v ? pill('đang dùng', 'ok', true) : '<span data-role="pt-new"></span>')+'</div>';
   const on = new Set(String(s.user_log_columns||'').split(',').map(x => x.trim()));
   return '<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px">'
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
-    + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_url) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
     + (p.tunnel_error ? '<div class="note bad">'+esc(p.tunnel_error)+'</div>' : '')
     + apiAddressRow(p, r.api_port, r.api_addr, s)
     + sectionHead('Cách công bố', '', 'Chọn rồi bấm Lưu mới áp dụng', '', 'ok', true)
     + '<div class="card pubcard">'
     + opt('named', 'Tên miền tuỳ chỉnh', 'Tên miền của người vận hành, qua Cloudflare Tunnel có tên hoặc reverse proxy, trỏ về máy này. Địa chỉ cố định. Mẫu cấu hình ở phần hướng dẫn bên dưới.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
-    + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
+    + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode !== 'quick' ? '' : p.tunnel_up && !p.tunnel_url ? '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')') : '<span class="'+(p.tunnel_url ? 'mono' : 'muted')+'" style="font-size:12px">'+esc(p.tunnel_url||'cloudflared đã dừng')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()'))
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
     + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
     + '</div>'
@@ -5563,7 +5564,7 @@ function sysSettings(s, cổng){
     + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', oBiMat('st-tgsecret', s.telegram_webhook_secret))
     + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Chưa đặt thì tuyến tắt, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng. Đã đặt thì để trống ô này là giữ nguyên.</span>'
     + (s.telegram_webhook_secret ? '<div style="margin-top:8px">'+btn('Tắt tuyến', 'sm danger', '', 'tatTuyenNapVi()')+'</div>' : '')+'</div>'
-    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+s.portal_path)+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
+    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+String(s.portal_path||'').replace(/\/+$/, ''))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
     + '</div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }

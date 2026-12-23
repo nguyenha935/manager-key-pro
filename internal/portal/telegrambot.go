@@ -75,6 +75,9 @@ var (
 
 // trạngTháiBot là kết quả lần soát gần nhất.
 type trạngTháiBot struct {
+	// lượt cho mỗi lúc một lượt soát: nhiều nơi cùng gọi SoátBot, và lượt của địa chỉ cũ
+	// về sau cùng sẽ đặt webhook ngược về địa chỉ ấy.
+	lượt    sync.Mutex
 	mu      sync.Mutex
 	sẵnSàng bool
 	lỗi     string
@@ -171,6 +174,8 @@ func (s *Server) SoátBot() {
 	if s == nil || s.chếĐộBot != BotThật {
 		return
 	}
+	s.bot.lượt.Lock()
+	defer s.bot.lượt.Unlock()
 	ok, lỗi, webhook := s.soátBotMộtLần()
 	s.bot.mu.Lock()
 	đổi := ok != s.bot.sẵnSàng || lỗi != s.bot.lỗi

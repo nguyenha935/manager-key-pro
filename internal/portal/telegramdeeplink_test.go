@@ -34,6 +34,8 @@ type telegramGiả struct {
 	secret  string
 	loại    []any
 	gọi     map[string]int
+	// chậmLầnĐầu giữ lượt getMe đầu tiên lại chừng ấy.
+	chậmLầnĐầu time.Duration
 	// chats là những người getChat trả lời được; mã khác nhận "chat not found".
 	chats map[int64]map[string]any
 }
@@ -48,6 +50,12 @@ func dựngTelegramGiả(t *testing.T, tênBot string) *telegramGiả {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.gọi[phần[1]]++
+		if chậm := g.chậmLầnĐầu; phần[1] == "getMe" && chậm > 0 {
+			g.chậmLầnĐầu = 0
+			g.mu.Unlock()
+			time.Sleep(chậm)
+			g.mu.Lock()
+		}
 		var result any
 		switch phần[1] {
 		case "getMe":
@@ -659,4 +667,28 @@ func TestDuongHamLenThiSoatLaiBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	chờ("https://vi-du.test/user" + đườngWebhookBot)
+}
+
+// TestSoatBotKhongDeNhau: lượt soát của địa chỉ cũ còn đang hỏi Telegram thì người vận hành đổi sang
+// tên miền riêng. Lượt cũ về sau cùng mà đặt lại webhook là bot trỏ vào một đường hầm đã chết, trong
+// khi trang quản trị báo sẵn sàng.
+func TestSoatBotKhongDeNhau(t *testing.T) {
+	g := dựngTelegramGiả(t, "bot_thu")
+	g.chậmLầnĐầu = 400 * time.Millisecond
+	h := newHarness(t)
+	càiBot(h, "bot_thu")
+	h.set(settingPortalPublicURL, "https://ham-cu.test")
+	cũ := make(chan struct{})
+	go func() { h.server.SoátBot(); close(cũ) }()
+	for hạn := time.Now().Add(3 * time.Second); g.số("getMe") == 0 && time.Now().Before(hạn); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.set(settingPortalPublicURL, "https://vi-du.test")
+	h.server.SoátBot()
+	<-cũ
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.webhook != "https://vi-du.test/user"+đườngWebhookBot {
+		t.Errorf("webhook trỏ về %s, là địa chỉ đã bỏ", g.webhook)
+	}
 }

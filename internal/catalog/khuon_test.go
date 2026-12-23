@@ -7,8 +7,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -152,6 +155,52 @@ func TestHoiModelKhiCPANgheMotDiaChi(t *testing.T) {
 		if models, err := fetchServedModels(context.Background(), path); err != nil || len(models) != 1 {
 			t.Errorf("%s: %+v, %v", tên, models, err)
 		}
+	}
+}
+
+// TestHoiModelKhongQuaProxy: lượt hỏi mang khoá client đầu tiên của CPA. Go chỉ tự miễn proxy cho
+// loopback, nên khi CPA nghe ở địa chỉ khác thì HTTP_PROXY của máy sẽ nhận nguyên khoá ấy. Go đọc biến
+// proxy một lần mỗi tiến trình, nên phép kiểm chạy lại chính nó trong một tiến trình con.
+func TestHoiModelKhongQuaProxy(t *testing.T) {
+	if tệp := os.Getenv("MKP_THU_PROXY"); tệp != "" {
+		if models, err := fetchServedModels(context.Background(), tệp); err != nil || len(models) != 1 {
+			t.Fatalf("%+v, %v", models, err)
+		}
+		return
+	}
+	var máy net.IP
+	địaChỉ, _ := net.InterfaceAddrs()
+	for _, a := range địaChỉ {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			máy = n.IP
+			break
+		}
+	}
+	if máy == nil {
+		t.Skip("máy chỉ có loopback")
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(máy.String(), "0"))
+	if err != nil {
+		t.Skip(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"m1","owned_by":"x"}]}`)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+	var quaProxy atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		quaProxy.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	con := exec.Command(os.Args[0], "-test.run=^TestHoiModelKhongQuaProxy$")
+	con.Env = append(os.Environ(), "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=",
+		"MKP_THU_PROXY="+writeFile(t, t.TempDir(), "config.yaml",
+			fmt.Sprintf("host: '%s'\nport: %d\napi-keys: [k]\n", máy, ln.Addr().(*net.TCPAddr).Port)))
+	ra, err := con.CombinedOutput()
+	if err != nil || quaProxy.Load() != 0 {
+		t.Errorf("%d lượt đi qua proxy, lỗi %v\n%s", quaProxy.Load(), err, ra)
 	}
 }
 

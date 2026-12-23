@@ -200,6 +200,7 @@
 - **Đường hầm nhanh không giữ CPA lúc khởi động.** Trước đây CPA chờ `cloudflared` tới 25 giây rồi mới
   mở cổng API, và địa chỉ tới sau đó bị bỏ. Nay API mở ngay, địa chỉ có lúc nào thì hiện lúc ấy. Đổi
   cách công bố thì webhook của bot Telegram trỏ lại ngay, không đợi lượt soát sau năm phút.
+  `cloudflared` chết thì trang nói đã dừng và có nút bật lại, thay vì báo "đang khởi động" mãi.
 - **CPA chỉ nghe ở một địa chỉ riêng (`server.host`) vẫn đọc được danh sách model**, và mẫu cấu hình trên
   trang quản trị điền đúng địa chỉ ấy. Trang người dùng nằm ở gốc (`/`) thì hướng dẫn nói đúng như vậy.
 - **Mẫu công bố chặn trang quản trị của CPA** (`/management.html`, `/v0/management`, `/v8/management`,

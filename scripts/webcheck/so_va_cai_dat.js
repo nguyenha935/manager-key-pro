@@ -21,13 +21,13 @@ const caiDat = { user_log_columns: 'time,key,model,result,latency,input,output,c
   login_lock_after: '5', public_auth_rpm: '10', portal_path: '/user', full_log_retention_hours: '72' };
 const TRA = {
   '/settings': () => ({ settings: caiDat }),
-  '/portal/status': () => ({ listening: true, api_port: 8317, api_addr: diaChiAPI, portal: { running: true, path: duongTrang, addr: '127.0.0.1:8788', tunnel_mode: 'off' } }),
+  '/portal/status': () => ({ listening: true, api_port: 8317, api_addr: diaChiAPI, portal: { running: true, path: duongTrang, addr: '127.0.0.1:8788', tunnel_mode: 'off', ...duongHam } }),
   '/logs': () => ({ logs: [], total: tongLog, full_retention_hours: caiDat.full_log_retention_hours }),
   '/logs/config': () => ({ global: 'normal', keys: [], modes: ['normal', 'full', 'error_only'] }),
   '/audit': () => ({ audit: [{ id: 1, actor: 'management', action: 'settings.set', detail: 'x', key_id: '', user_id: '', ip: '', created_at: 1 }], total: 251, actions: ['portal.login', 'settings.set'] }),
   '/cpa/auths': () => ({ auths: [], providers: [] }),
 };
-let tongLog = 0, diaChiAPI = '127.0.0.1:8317', duongTrang = '/user';
+let tongLog = 0, diaChiAPI = '127.0.0.1:8317', duongTrang = '/user', duongHam = {};
 const goi = [];
 const fetch = async (url, o = {}) => {
   const [duong, hoi] = url.replace(/^.*manager-key-pro/, '').split('?');
@@ -54,13 +54,37 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   /* ---- mẫu cấu hình trỏ về nơi CPA thật sự nghe ---- */
   const mau = () => t.chay("Object.values(_guideSnips).join('\\n').match(/[\\d.]+:8317/g).filter((x, i, a) => a.indexOf(x) === i).join()");
   la('mẫu khi CPA nghe mọi interface', mau(), '127.0.0.1:8317');
-  la('khách trong mạng gọi vào', /http:\/\/&lt;IP máy chủ&gt;:8317\/v1/.test(trang('Địa chỉ API cho khách')), true);
+  la('khách trong mạng gọi vào', /class="url">http:\/\/&lt;IP máy chủ&gt;:8317\/v1/.test(trang('Địa chỉ API cho khách')), true);
   diaChiAPI = '192.0.2.7:8317';
   duongTrang = '';
   await mo('portal');
   la('mẫu khi CPA chỉ nghe một địa chỉ', mau(), '192.0.2.7:8317');
-  la('khách trong mạng gọi đúng địa chỉ ấy', /http:\/\/192\.0\.2\.7:8317\/v1/.test(trang('Địa chỉ API cho khách')), true);
+  la('khách trong mạng gọi đúng địa chỉ ấy', /class="url">http:\/\/192\.0\.2\.7:8317\/v1/.test(trang('Địa chỉ API cho khách')), true);
   la('trang nằm ở gốc thì hướng dẫn nói ra', /đang nằm ở gốc/.test(trang('Địa chỉ API cho khách')), true);
+
+  for (const d of ['localhost:8317', '[::1]:8317']) {
+    diaChiAPI = d;
+    await mo('portal');
+    la(`CPA nghe ở ${d} thì khách không nhận địa chỉ của chính máy họ`, /class="url">http:\/\/&lt;IP máy chủ&gt;:8317\/v1/.test(trang('Địa chỉ API cho khách')), true);
+  }
+
+  /* ---- trang ở gốc của một tên miền thì API không chung được tên miền ấy ---- */
+  duongHam = { tunnel_mode: 'named' };
+  Object.assign(caiDat, { portal_public_url: 'https://khach.example.com', portal_path: '/' });
+  await mo('portal');
+  la('trang ở gốc thì không đưa địa chỉ API sai', /khach\.example\.com\/v1/.test(trang('Địa chỉ API cho khách')), false);
+  await mo('settings');
+  la('địa chỉ nạp ví không có hai gạch chéo', [/khach\.example\.com\/webhook\/recharge/, /com\/\/webhook/].map(x => x.test(trang('/webhook/recharge'))), [true, false]);
+  Object.assign(caiDat, { portal_public_url: undefined, portal_path: '/user' });
+
+  /* ---- đường hầm đang lên, đã lên và đã chết là ba chuyện ---- */
+  duongTrang = '/user';
+  const ham = async h => { duongHam = { tunnel_mode: 'quick', ...h }; await mo('portal'); const x = trang('Địa chỉ API cho khách');
+    return [/đang khởi động/.test(x), /portalRestartTunnel/.test(x), /tạm dùng cổng nội bộ/.test(x)]; };
+  la('đường hầm đang khởi động', await ham({ tunnel_up: true, tunnel_url: '' }), [true, false, true]);
+  la('đường hầm đã có địa chỉ', await ham({ tunnel_up: true, tunnel_url: 'https://x.trycloudflare.com' }), [false, true, false]);
+  la('đường hầm đã chết thì bật lại được', await ham({ tunnel_up: false, tunnel_url: '', tunnel_error: 'exit status 1' }), [false, true, true]);
+  duongHam = {};
 
   /* ---- mẫu công bố không để trang quản trị của CPA ra Internet ---- */
   diaChiAPI = '127.0.0.1:8317';

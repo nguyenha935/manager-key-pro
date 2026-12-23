@@ -138,3 +138,41 @@ func TestKhoiDongKhongChoDuongHam(t *testing.T) {
 		t.Errorf("đóng cổng mà cloudflared %d còn sống", pid)
 	}
 }
+
+// cloudflared chết ngay thì người vừa bấm bật phải biết ngay, không đợi hết giờ chờ địa chỉ.
+func TestDuongHamChetNgayThiBaoNgay(t *testing.T) {
+	giả := cloudflaredGiả(t, "echo 'khong noi duoc' >&2\nexit 1")
+	s, _ := cổngĐườngHầm(t, map[string]string{"tunnel_binary": giả})
+	bắtĐầu := time.Now()
+	if err := s.SetTunnelMode(portal.TunnelQuick); err != nil {
+		t.Fatal(err)
+	}
+	if lâu := time.Since(bắtĐầu); lâu > 5*time.Second {
+		t.Errorf("chờ %v dù cloudflared đã chết", lâu)
+	}
+	if st := s.Status(); st.TunnelUp || st.TunnelError == "" {
+		t.Errorf("trang không nói đường hầm đã chết: %+v", st)
+	}
+}
+
+// Đóng cổng trong lúc đổi chế độ thì đường hầm vừa dựng không có ai giữ: nó phải chết theo cổng.
+func TestDongCongGiuaLucBatDuongHam(t *testing.T) {
+	tệpPID := filepath.Join(t.TempDir(), "pid")
+	giả := cloudflaredGiả(t, "echo $$ >> '"+tệpPID+"'\necho 'https://thu-nghiem.trycloudflare.com' >&2")
+	s, _ := cổngĐườngHầm(t, map[string]string{"tunnel_binary": giả})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTunnelMode(portal.TunnelQuick); err == nil {
+		t.Error("cổng đã đóng mà vẫn bật được đường hầm")
+	}
+	time.Sleep(200 * time.Millisecond)
+	raw, _ := os.ReadFile(tệpPID)
+	for _, x := range strings.Fields(string(raw)) {
+		pid, _ := strconv.Atoi(x)
+		if con, err := os.FindProcess(pid); err == nil && con.Signal(syscall.Signal(0)) == nil {
+			_ = con.Kill()
+			t.Errorf("cloudflared %d còn sống sau khi cổng đóng", pid)
+		}
+	}
+}

@@ -145,6 +145,7 @@ type Server struct {
 	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
 	mu     sync.RWMutex
 	tunnel *Tunnel
+	đóng   bool // cổng đã đóng, không nhận đường hầm mới
 
 	// chếĐộBot, bot và dừngBot giữ webhook của bot Telegram: xem telegrambot.go.
 	chếĐộBot string
@@ -449,6 +450,9 @@ func (s *Server) Close() error {
 	if s == nil || s.http == nil {
 		return nil
 	}
+	s.mu.Lock()
+	s.đóng = true
+	s.mu.Unlock()
 	s.currentTunnel().Stop()
 	if s.dừngBot != nil {
 		close(s.dừngBot)

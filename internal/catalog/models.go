@@ -62,10 +62,10 @@ type hostServeConfig struct {
 	} `yaml:"tls"`
 }
 
-// loopbackTLS gọi chính máy chủ CPA khi nó tự bật HTTPS. Chứng chỉ ấy cấp cho tên
-// miền công khai, không cho địa chỉ gọi, nên không kiểm được tên; địa chỉ gọi là nơi CPA
-// đang nghe trên chính máy này, không ra khỏi máy.
-var loopbackTLS = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+// hostClient gọi chính máy chủ CPA, ở nơi nó đang nghe trên máy này. Lượt gọi mang khoá client
+// của CPA nên không được đi qua HTTP_PROXY của máy: transport này không khai proxy nào. CPA tự
+// bật HTTPS thì chứng chỉ của nó cấp cho tên miền công khai, nên không kiểm được tên.
+var hostClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 
 // hostModel là một mục trong câu trả lời /v1/models.
 type hostModel struct {
@@ -176,10 +176,9 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 	callCtx, cancel := context.WithTimeout(ctx, modelFetchTimeout)
 	defer cancel()
 
-	// Gọi tới địa chỉ CPA đang nghe trên chính máy này, nên api-key không ra khỏi máy.
-	scheme, client := "http", http.DefaultClient
+	scheme := "http"
 	if cfg.TLS.Enable {
-		scheme, client = "https", loopbackTLS
+		scheme = "https"
 	}
 	url := scheme + "://" + hostcfg.LocalAddr(cfg.Host, port) + "/v1/models"
 	req, errReq := http.NewRequestWithContext(callCtx, http.MethodGet, url, nil)
@@ -189,7 +188,7 @@ func fetchServedModels(ctx context.Context, hostConfigPath string) ([]hostModel,
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKeys[0]))
 	req.Header.Set(InternalSyncHeader, "1")
 
-	resp, errDo := client.Do(req)
+	resp, errDo := hostClient.Do(req)
 	if errDo != nil {
 		return nil, fmt.Errorf("gọi /v1/models: %w", errDo)
 	}

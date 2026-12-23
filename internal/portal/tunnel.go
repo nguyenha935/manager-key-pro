@@ -58,12 +58,12 @@ func NewTunnel(binary, target string, khiLên func()) *Tunnel {
 }
 
 // chạy dựng tiến trình con rồi trả về ngay, không chờ nó in địa chỉ: địa chỉ tới lúc nào
-// thì URL có lúc ấy, và kênh trả về đóng lại đúng lúc đó.
-func (t *Tunnel) chạy() (<-chan struct{}, error) {
+// thì URL có lúc ấy. Kênh found đóng lại đúng lúc đó, kênh ended đóng khi tiến trình chết.
+func (t *Tunnel) chạy() (found, ended <-chan struct{}, err error) {
 	t.mu.Lock()
 	if t.cmd != nil {
 		t.mu.Unlock()
-		return nil, fmt.Errorf("đường hầm đang chạy rồi")
+		return nil, nil, fmt.Errorf("đường hầm đang chạy rồi")
 	}
 	cmd := exec.Command(t.binary, "tunnel", "--no-autoupdate", "--url", "http://"+t.target)
 	// Mọi lỗi bên dưới đều được ghi vào lastErr chứ không chỉ trả về: người
@@ -74,27 +74,27 @@ func (t *Tunnel) chạy() (<-chan struct{}, error) {
 		err := fmt.Errorf("mở luồng lỗi cloudflared: %w", errPipe)
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return nil, err
+		return nil, nil, err
 	}
 	stdout, errOut := cmd.StdoutPipe()
 	if errOut != nil {
 		err := fmt.Errorf("mở luồng ra cloudflared: %w", errOut)
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return nil, err
+		return nil, nil, err
 	}
 	if errStart := cmd.Start(); errStart != nil {
 		err := fmt.Errorf("chạy %s: %w", t.binary, errStart)
 		t.lastErr = err.Error()
 		t.mu.Unlock()
-		return nil, err
+		return nil, nil, err
 	}
 	t.cmd = cmd
 	t.mu.Unlock()
 
-	found := make(chan struct{})
-	go t.scan(cmd, stderr, found)
-	go t.scan(cmd, stdout, found)
+	lên, hết := make(chan struct{}), make(chan struct{})
+	go t.scan(cmd, stderr, lên)
+	go t.scan(cmd, stdout, lên)
 
 	// Thu tiến trình con để một cloudflared chết không thành tiến trình ma, và
 	// ghi lại lý do nó chết: "không có địa chỉ" mà không kèm lý do là thứ người
@@ -108,9 +108,10 @@ func (t *Tunnel) chạy() (<-chan struct{}, error) {
 			t.lastErr = errWait.Error()
 		}
 		t.mu.Unlock()
+		close(hết)
 		log.Printf("[mkp] đường hầm đã dừng: %v", errWait)
 	}()
-	return found, nil
+	return lên, hết, nil
 }
 
 // scan đọc một luồng để tìm địa chỉ được công bố, rồi tiếp tục rút cạn luồng.
@@ -212,7 +213,7 @@ func (s *Server) startTunnelIfEnabled() {
 	}
 	tunnel := NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr, s.SoátBot)
 	s.setTunnel(tunnel)
-	if _, err := tunnel.chạy(); err != nil {
+	if _, _, err := tunnel.chạy(); err != nil {
 		log.Printf("[mkp] không dựng được đường hầm: %v", err)
 	}
 }
@@ -227,10 +228,15 @@ func (s *Server) currentTunnel() *Tunnel {
 	return s.tunnel
 }
 
-func (s *Server) setTunnel(t *Tunnel) {
+// setTunnel trả false khi cổng đã đóng: không còn ai dừng đường hầm này nữa.
+func (s *Server) setTunnel(t *Tunnel) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.đóng {
+		return false
+	}
 	s.tunnel = t
+	return true
 }
 
 // SetTunnelMode đổi chế độ đường hầm và áp dụng nó ngay. Hỏng ở bước nào thì cách
@@ -245,15 +251,15 @@ func (s *Server) SetTunnelMode(mode string) error {
 		return fmt.Errorf("cổng người dùng đang tắt")
 	}
 	var (
-		mới   *Tunnel
-		found <-chan struct{}
+		mới          *Tunnel
+		found, ended <-chan struct{}
 	)
 	switch mode {
 	case TunnelOff, TunnelNamed:
 	case TunnelQuick:
 		mới = NewTunnel(s.setting(settingTunnelBinary, "cloudflared"), s.addr, s.SoátBot)
 		var errRun error
-		if found, errRun = mới.chạy(); errRun != nil {
+		if found, ended, errRun = mới.chạy(); errRun != nil {
 			return fmt.Errorf("không bật được đường hầm nhanh, cách công bố đang dùng được giữ nguyên: %w", errRun)
 		}
 	default:
@@ -267,11 +273,15 @@ func (s *Server) SetTunnelMode(mode string) error {
 		return fmt.Errorf("ghi chế độ đường hầm: %w", err)
 	}
 	s.currentTunnel().Stop()
-	s.setTunnel(mới)
+	if !s.setTunnel(mới) {
+		mới.Stop()
+		return fmt.Errorf("cổng người dùng vừa đóng")
+	}
 	if mới != nil {
 		// Người vận hành vừa bấm và đang đợi địa chỉ hiện ra, thường sau một hai giây.
 		select {
 		case <-found:
+		case <-ended:
 		case <-time.After(25 * time.Second):
 			log.Printf("[mkp] đường hầm đã chạy nhưng chưa in địa chỉ sau 25 giây")
 		}
