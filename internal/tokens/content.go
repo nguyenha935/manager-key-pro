@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -93,11 +94,16 @@ func contentCharsOf(payload string) int64 {
 			Name     string          `json:"name"`
 			Input    json.RawMessage `json:"input"`
 		} `json:"content"`
-		// Gemini.
+		// Gemini. thoughtSignature của một phần không đếm, cùng lý do với signature
+		// của Anthropic ở trên.
 		Candidates []struct {
 			Content *struct {
 				Parts []struct {
-					Text string `json:"text"`
+					Text         string `json:"text"`
+					FunctionCall *struct {
+						Name string          `json:"name"`
+						Args json.RawMessage `json:"args"`
+					} `json:"functionCall"`
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
@@ -107,7 +113,8 @@ func contentCharsOf(payload string) int64 {
 			Message *openAIContent `json:"message"`
 		} `json:"choices"`
 		// OpenAI Responses, KHÔNG luồng: chữ nằm trong mảng output, mỗi phần
-		// tử mang content cho câu trả lời và summary cho phần suy luận.
+		// tử mang content cho câu trả lời, summary cho phần suy luận, và name kèm
+		// arguments (function_call) hoặc input (custom_tool_call) cho lệnh gọi hàm.
 		//
 		// Bản trước khai một trường "output_text" ở cấp cao nhất và nó KHÔNG
 		// BAO GIỜ khớp: đo trên log gốc của chính endpoint ấy, output_text là
@@ -120,6 +127,9 @@ func contentCharsOf(payload string) int64 {
 			Summary []struct {
 				Text string `json:"text"`
 			} `json:"summary"`
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+			Input     json.RawMessage `json:"input"`
 		} `json:"output"`
 		Part *struct {
 			Text string `json:"text"`
@@ -165,6 +175,9 @@ func contentCharsOf(payload string) int64 {
 		if c := f.Candidates[i].Content; c != nil {
 			for j := range c.Parts {
 				total += runes(c.Parts[j].Text)
+				if fn := c.Parts[j].FunctionCall; fn != nil {
+					total += runes(fn.Name) + argChars(fn.Args)
+				}
 			}
 		}
 	}
@@ -179,6 +192,7 @@ func contentCharsOf(payload string) int64 {
 		for j := range f.Output[i].Summary {
 			total += runes(f.Output[i].Summary[j].Text)
 		}
+		total += runes(f.Output[i].Name) + argChars(f.Output[i].Arguments) + argChars(f.Output[i].Input)
 	}
 	if f.Part != nil {
 		total += runes(f.Part.Text)
@@ -283,6 +297,21 @@ func (c *openAIContent) chars() int64 {
 		}
 	}
 	return total
+}
+
+// argChars đếm chữ trong đối số của một lệnh gọi hàm. Responses gửi đối số là một
+// chuỗi; Gemini gửi một object, và thân không luồng của nó in đẹp nên khoảng trắng
+// dàn trang phải bỏ. Đọc bằng RawMessage để kiểu lạ không làm mất cả khung.
+func argChars(raw json.RawMessage) int64 {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return runes(s)
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return 0
+	}
+	return int64(utf8.RuneCount(b.Bytes()))
 }
 
 func runes(s string) int64 { return int64(utf8.RuneCountInString(s)) }

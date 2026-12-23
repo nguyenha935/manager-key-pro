@@ -51,15 +51,15 @@ func countTokensOf(body []byte) (int64, bool) {
 func (e *Engine) countAnswered(f *flow, status int, body []byte) {
 	if status >= 400 {
 		v := outcome.Decide(outcome.Input{Host: outcome.HostFailed, HTTPStatus: status})
-		e.closeCount(f, stampInput{Outcome: v.Outcome, Code: v.Code, HTTPStatus: status,
-			By: ByBody, At: store.Now()}, nil)
+		e.closeCount(f, countResult{stamp: stampInput{Outcome: v.Outcome, Code: v.Code, HTTPStatus: status,
+			By: ByBody, At: store.Now()}})
 		return
 	}
-	var tokens *int64
+	r := countResult{stamp: stampInput{Outcome: outcome.OK, HTTPStatus: status, By: ByBody, At: store.Now()}}
 	if n, ok := countTokensOf(body); ok {
-		tokens = &n
+		r.tokens = &n
 	}
-	e.closeCount(f, stampInput{Outcome: outcome.OK, HTTPStatus: status, By: ByBody, At: store.Now()}, tokens)
+	e.closeCount(f, r)
 }
 
 // countCompleted đóng lượt đếm mà câu trả lời không về: lỗi, khách huỷ, hoặc
@@ -71,8 +71,8 @@ func (e *Engine) countAnswered(f *flow, status int, body []byte) {
 func (e *Engine) countCompleted(f *flow, in CompletionPayload) {
 	host := hostOutcomeOf(in.Outcome)
 	if host == outcome.HostSucceeded {
-		e.closeCount(f, stampInput{Outcome: outcome.OK, HTTPStatus: in.StatusCode,
-			By: ByComplete, At: store.Now()}, nil)
+		e.closeCount(f, countResult{stamp: stampInput{Outcome: outcome.OK, HTTPStatus: in.StatusCode,
+			By: ByComplete, At: store.Now()}})
 		return
 	}
 	f.mu.Lock()
@@ -80,40 +80,52 @@ func (e *Engine) countCompleted(f *flow, in CompletionPayload) {
 	f.mu.Unlock()
 	v := outcome.Decide(outcome.Input{Host: host, HTTPStatus: in.StatusCode,
 		HostError: in.Error, PluginRefusal: refusal})
-	e.closeCount(f, stampInput{Outcome: v.Outcome, Code: v.Code, Detail: v.Detail,
-		HTTPStatus: in.StatusCode, By: ByComplete, At: store.Now()}, nil)
+	e.closeCount(f, countResult{stamp: stampInput{Outcome: v.Outcome, Code: v.Code, Detail: v.Detail,
+		HTTPStatus: in.StatusCode, By: ByComplete, At: store.Now()}})
+}
+
+// countResult là kết quả của một lượt đếm: dấu kết thúc, và số token khi có.
+type countResult struct {
+	stamp  stampInput
+	tokens *int64
 }
 
 // closeCount ghi kết quả của lượt đếm và bỏ nó khỏi bộ nhớ. Đường nào tới
 // trước thì đóng; đường tới sau thấy cờ và lui.
 //
+// Ghi hỏng thì kết quả ở lại trong countRetry cho lần ghi sau, và lần sau ghi đúng
+// kết quả ấy dù đường tới sau mang tin khác: chỉ thân câu trả lời có số token.
+//
 // Số token ghi trong CÙNG giao dịch với dấu kết thúc, vào bảng riêng: thêm bảng
 // không phải nâng bậc lược đồ, nên lùi bản vẫn chỉ cần rollback-plugin --prev.
-func (e *Engine) closeCount(f *flow, in stampInput, tokens *int64) {
+func (e *Engine) closeCount(f *flow, r countResult) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.Finalized {
-		f.mu.Unlock()
 		return
 	}
-	f.Finalized = true
-	f.mu.Unlock()
-	defer e.forget(f.RequestID)
-
+	if first := f.countRetry.Load(); first != nil {
+		r = *first
+	}
 	err := e.DB.Tx(func(tx *sql.Tx) error {
-		if err := stampTx(tx, f.RequestID, in); err != nil {
+		if err := stampTx(tx, f.RequestID, r.stamp); err != nil {
 			return err
 		}
-		if tokens == nil {
+		if r.tokens == nil {
 			return nil
 		}
 		if _, err := tx.Exec(`
 			INSERT INTO request_count_results (request_id, input_tokens) VALUES (?, ?)`,
-			f.RequestID, *tokens); err != nil {
+			f.RequestID, *r.tokens); err != nil {
 			return fmt.Errorf("ghi kết quả lượt đếm %s: %w", f.RequestID, err)
 		}
 		return nil
 	})
 	if err != nil {
+		f.countRetry.Store(&r)
 		logf("đóng lượt đếm %s: %v", f.RequestID, err)
+		return
 	}
+	f.Finalized = true
+	e.forget(f.RequestID)
 }

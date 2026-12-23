@@ -317,8 +317,8 @@ func cộtGóiGhiĐược(p Package) ([]any, error) {
 		ips, maxPerUser, stockTotal, p.SellUntil, refs}, nil
 }
 
-// CreatePackage thêm một gói vào danh mục. Gói mới chưa có dòng hạn mức nào;
-// ReplaceWindows là chỗ khai chúng.
+// CreatePackage thêm riêng HÀNG gói, chưa có dòng hạn mức nào. Tạo một gói để
+// bán thì gọi CreateOffer.
 func CreatePackage(db *store.DB, p Package) (Package, error) {
 	return createPackageOn(db.SQL(), p)
 }

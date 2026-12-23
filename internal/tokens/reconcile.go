@@ -325,6 +325,21 @@ func Reconcile(in ReconcileInput) Result {
 		}
 	}
 
+	conv := in.convention()
+	// Tổng nhà cung cấp khai phân xử khi quy ước đã chọn nói sai. Xem
+	// ArbitrateByTotal: không có vế này thì một credential mang nhãn claude
+	// trỏ vào cổng khuôn OpenAI làm lượt ấy miễn phí.
+	//
+	// Đứng TRƯỚC phép kiểm chéo chiều ra: phép ấy cần biết phần suy luận nằm trong
+	// hay ngoài token ra, và nó bỏ tổng đã khai khi thay con số.
+	if moi, doi := ArbitrateByTotal(raw, conv); doi {
+		conv = moi
+		// Vào ghiChu, KHÔNG vào note: trọng tài không thay con số nào, nó chỉ
+		// đọc lời khai theo đúng quy ước, nên một dòng có lời khai đầy đủ không
+		// được mang nhãn "tôi bịa ra con số này".
+		ghiChu = "quy ước đã chọn không khớp tổng đã khai, tổng phân xử là " + string(moi)
+	}
+
 	// Kiểm chéo chiều RA. Số ký tự đã phục vụ là số đo độc lập, đếm ngay khi
 	// khung đi qua, nên nó bắt được lời khai hụt.
 	// KHÔNG đòi raw.Output > 0 nữa. "Khai 0" là khai hụt TỆ NHẤT, không phải
@@ -338,29 +353,28 @@ func Reconcile(in ReconcileInput) Result {
 	// một token nào - đó là hình dạng của luồng đứt ngay sau khung mở đầu, đo
 	// được 948 dòng có 1 tới 11 ký tự. Viết sàn ra mặt chứ không dựa vào phép
 	// chia nguyên tự cho 0, để người đọc sau thấy ngưỡng là một lựa chọn.
+	//
+	// SỐ KÝ TỰ GỒM CẢ CHỮ SUY LUẬN, nên phần suy luận khai ngoài token ra phải được
+	// cộng vào trước khi so, và trừ lại khỏi số ước lượng. So với riêng token ra thì
+	// lượt nghĩ dài đáp ngắn bị coi là khai hụt, và khách trả phần suy luận hai lần.
 	outputClaimed := raw.Output > PlaceholderOutput
+	separate := int64(0)
+	if conv == ConventionSeparateReasoning {
+		separate = raw.Reasoning
+	}
 	if in.ServedChars >= MinCharsPerOutputToken &&
-		raw.Output < in.ServedChars/MinCharsPerOutputToken {
+		raw.Output+separate < in.ServedChars/MinCharsPerOutputToken {
 		outputClaimed = false
 		if note != "" {
 			note += "; "
 		}
 		note += "token ra khai thấp hơn nhiều so với lượng chữ đã gửi, đã ước lượng lại; " +
 			in.Ratio.Note() + "; nhà cung cấp khai " + strconv.FormatInt(raw.Output, 10) + " token ra"
-		raw.Output = estimateFromChars(in.ServedChars, in.Ratio.Output)
+		if separate > 0 {
+			note += " và " + strconv.FormatInt(separate, 10) + " token suy luận"
+		}
+		raw.Output = max64(0, estimateFromChars(in.ServedChars, in.Ratio.Output)-separate)
 		raw.Total = 0
-	}
-
-	conv := in.convention()
-	// Tổng nhà cung cấp khai phân xử khi quy ước đã chọn nói sai. Xem
-	// ArbitrateByTotal: không có vế này thì một credential mang nhãn claude
-	// trỏ vào cổng khuôn OpenAI làm lượt ấy miễn phí.
-	if moi, doi := ArbitrateByTotal(raw, conv); doi {
-		conv = moi
-		// Vào ghiChu, KHÔNG vào note: trọng tài không thay con số nào, nó chỉ
-		// đọc lời khai theo đúng quy ước, nên một dòng có lời khai đầy đủ không
-		// được mang nhãn "tôi bịa ra con số này".
-		ghiChu = "quy ước đã chọn không khớp tổng đã khai, tổng phân xử là " + string(moi)
 	}
 	shape := Classify(raw, conv)
 

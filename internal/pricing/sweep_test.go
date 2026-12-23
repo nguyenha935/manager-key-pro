@@ -217,6 +217,53 @@ func TestSuaHangTuMapRoiBoVanKhongBiDungLai(t *testing.T) {
 	}
 }
 
+// TestModelChiCoGiaOBienTheKhongMienPhi: nguồn chỉ niêm yết bản có hậu tố. Model gốc
+// thu theo giá ấy qua một hàng tự map, và người vận hành bỏ hàng ấy thì nó ở yên, kể cả
+// hàng họ tự khai. Biến thể mất giá thì hàng map cũng mất theo.
+func TestModelChiCoGiaOBienTheKhongMienPhi(t *testing.T) {
+	db := newDB(t)
+	putBase(t, db, "models.dev", "kimi-k9-thinking", 0.6, 2.5)
+	putHostModel(t, db, "kimi-k9")
+	quét := func() {
+		t.Helper()
+		if _, err := SweepAutoAlias(db); err != nil {
+			t.Fatalf("quét: %v", err)
+		}
+	}
+	giáRa := func() float64 {
+		t.Helper()
+		r, err := ResolveForBilling(db, "kimi-k9")
+		if err != nil {
+			t.Fatalf("giải giá: %v", err)
+		}
+		return r.OutputPerMtok
+	}
+	quét()
+	if got := giáRa(); got != 2_500_000 {
+		t.Errorf("giá ra %v, muốn 2500000 của bản thinking", got)
+	}
+
+	if _, err := db.SQL().Exec(`DELETE FROM pricing_base`); err != nil {
+		t.Fatal(err)
+	}
+	quét()
+	if _, _, found := aliasOf(t, db, "kimi-k9"); found || giáRa() != 0 {
+		t.Error("biến thể đã mất giá mà hàng tự map còn đứng")
+	}
+
+	putBase(t, db, "models.dev", "kimi-k9-thinking", 0.6, 2.5)
+	if err := SetAlias(db, "kimi-k9", "kimi-k9-thinking", ""); err != nil {
+		t.Fatalf("khai tên gọi khác: %v", err)
+	}
+	if removed, err := BlockAlias(db, "kimi-k9"); err != nil || !removed {
+		t.Fatalf("bỏ hàng: removed=%v err=%v", removed, err)
+	}
+	quét()
+	if _, origin, _ := aliasOf(t, db, "kimi-k9"); origin != AliasBlocked || giáRa() != 0 {
+		t.Errorf("lượt quét dựng lại hàng người vận hành đã bỏ: xuất xứ %q", origin)
+	}
+}
+
 // TestBoBiaMoLaKhongThay: bia mộ không còn hiện trên màn hình nên bỏ nó là
 // không thấy, và nó phải nằm nguyên. Xoá nó đi là mở đường cho lượt quét dựng
 // lại đúng hàng người vận hành đã bỏ.
