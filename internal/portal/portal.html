@@ -251,6 +251,8 @@ const api = (path, opts) => {
   });
 };
 const get = p => api(p);
+/* Múi giờ của người xem, để máy chủ chia cột một ngày đúng ngày lịch của họ. */
+const muiGio = () => 'tz='+new Date().getTimezoneOffset();
 /* Bấm đúp "Mua" gửi hai lệnh y hệt nhau và trừ ví hai lần. Lệnh trùng với lệnh
  * đang chạy bị bỏ như một lượt đã bị thay. */
 const _dangGui = new Set();
@@ -448,7 +450,17 @@ async function route(){
   }
 }
 window.addEventListener('hashchange', route);
-async function logout(){ try { await post('/auth/logout'); } catch(e){} me = null; go('check'); route(); }
+/* Thoát hỏng thì phải báo và giữ nguyên trang: cookie còn đó, nên trang hiện "đã
+ * thoát" là để ngỏ tài khoản cho người dùng máy kế tiếp. */
+async function logout(){
+  try { await post('/auth/logout'); } catch(e){ return fail(e); }
+  me = null; go('check'); route();
+}
+/* Mọi lối đăng nhập kết thúc ở đây, bằng một lần NẠP LẠI trang: biến của trang
+ * sống lâu hơn phiên, nên người vào sau trong cùng tab sẽ nhận bộ lọc, key đang mở
+ * và danh sách key của người trước. Đổi địa chỉ bằng replaceState vì gán
+ * location.hash gọi route() lúc me còn trống, và nó đẩy về trang Đăng nhập. */
+function vao(){ history.replaceState(null, '', '#home'); location.reload(); }
 /* Ở màn hẹp hàng tab cuộn ngang: kéo tab đang chọn vào giữa, kẻo người dùng
  * đứng ở Tài khoản mà hàng tab vẫn hiện đoạn đầu. Chỉ dịch hàng tab, không
  * cuộn trang. */
@@ -578,8 +590,7 @@ async function tgGuiMa(){
     if (r.status === 'expired' || r.status === 'waiting'){ tgTrangThai('Mã đã hết hạn hoặc nhập sai quá nhiều lần. Bấm nút để lấy mã mới.', 'warn'); return; }
     if (r.status === 'pending'){ _pendingUser = r.username || ''; return go('pending'); }
     if (mode === 'link'){ ok('Đã gắn Telegram'); return route(); }
-    me = r.user;
-    go('home');
+    vao();
   } catch(e){
     /* Hai câu trả lời 403 KHÔNG phải lỗi để in chữ đỏ. Chờ duyệt là một trạng
      * thái có trang riêng: bản trước in "tài khoản đang bị khoá hoặc chờ duyệt"
@@ -754,11 +765,11 @@ async function doCheck(){
       const host = document.getElementById('ck-usage');
       if (!host) return;
       const conMoi = dungLuot();
-      const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong), kèmKey);
+      const a = await api('/v1/key/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&'+muiGio(), kèmKey);
       if (conMoi()) host.innerHTML = khoiLuongDung(a);
     };
     const [info, logs] = await Promise.all([
-      api('/v1/key/check', kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
+      api('/v1/key/check?'+muiGio(), kèmKey), api('/v1/key/logs?limit=50', kèmKey)]);
     const v = info.view || {}, st = info.stats || {};
     /* Biển báo chỉ hiện KHI CÓ CHUYỆN, và chọn theo thứ tự nặng dần. Không có
      * chuyện thì không có dải nào, và khoảng trắng đó chính là câu trả lời. */
@@ -787,7 +798,7 @@ async function doCheck(){
   } catch(e){ out.innerHTML = '<div class="note bad">'+esc(e.message)+'</div>'; }
 }
 async function doLogin(){
-  try { const r = await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); me = r.user; go('home'); }
+  try { await post('/auth/login', {username: val('login-user').trim(), password: val('login-pass')}); vao(); }
   catch(e){ fail(e); }
 }
 /* Đăng ký là một TRANG, không phải một hộp thoại treo sau một chữ trong câu mô
@@ -844,7 +855,7 @@ async function doRegister(){
     const r = await post('/auth/register', {username: u, password: val('reg-pass'), ref});
     closeDialog();
     if (r.status === 'pending'){ _pendingUser = u; return go('pending'); }
-    me = r.user; go('home');
+    vao();
   } catch(e){ fail(e); }
 }
 
@@ -913,7 +924,7 @@ function keyCard(k){
 }
 /* Câu hỏi của khối Hạn mức đã dùng trên trang Key. Trang chủ KHÔNG dùng khối
  * này: Cậu chốt 2026-10-03 trang chủ giữ hai biểu đồ cũ từ /me/stats. */
-const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&key_id='+encodeURIComponent(keyID);
+const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&key_id='+encodeURIComponent(keyID)+'&'+muiGio();
 function napLaiKhoiDung(hostID, keyID){
   dungNguon = async () => {
     const host = document.getElementById(hostID);
@@ -942,22 +953,27 @@ async function veLaiHomeLog(){
   const khoi = document.getElementById('home-pager');
   if (khoi) khoi.innerHTML = pager(homePage, Number(r.total||0), CO_TRANG, 'homeLogPage');
 }
-/* Tải thêm GẮN VÀO danh sách đã có. Tải lại từ đầu sẽ đọc lại mọi trang đã
- * xem, và trên một bảng đang đổi thì hai lần đọc cùng một trang không hứa cùng
- * một kết quả. */
-async function loadMoreKeys(){
-  if (!myKeysNext) return;
-  const r = await get('/me/keys?cursor_at='+encodeURIComponent(myKeysNext.created_at)+'&cursor_id='+encodeURIComponent(myKeysNext.id));
-  myKeys = myKeys.concat(r.keys || []);
-  myKeysNext = r.next_cursor || null;
-  route();
+/* Mỗi lần vẽ Bảng điều khiển là một lần đọc lại danh sách key, nên thứ phải nhớ
+ * là đang mở BAO NHIÊU key. Máy chủ trả tối đa 200 key mỗi lượt, nên đọc theo
+ * con trỏ trang tới khi đủ. */
+let soKeyTai = 50;
+async function taiKey(){
+  let ds = [], tiep = null;
+  do {
+    const p = new URLSearchParams({limit: String(soKeyTai - ds.length)});
+    if (tiep){ p.set('cursor_at', tiep.created_at); p.set('cursor_id', tiep.id); }
+    const r = await get('/me/keys?'+p.toString());
+    ds = ds.concat(r.keys || []);
+    tiep = r.next_cursor || null;
+  } while (tiep && ds.length < soKeyTai);
+  myKeys = ds;
+  myKeysNext = tiep;
 }
+function loadMoreKeys(){ soKeyTai += 50; route(); }
 async function renderHome(){
   /* Trang chủ GIỮ hai biểu đồ cũ từ /me/stats (Cậu chốt 2026-10-03). Khối
    * Hạn mức đã dùng chỉ có ở trang kiểm tra key và trang Key chi tiết. */
-  const [stats, keys, logs] = await Promise.all([get('/me/stats?range='+statRange), get('/me/keys'), get('/me/logs?'+homeLogQuery())]);
-  myKeys = keys.keys || [];
-  myKeysNext = keys.next_cursor || null;
+  const [stats, logs] = await Promise.all([get('/me/stats?range='+statRange+'&'+muiGio()), get('/me/logs?'+homeLogQuery()), taiKey()]);
   _allowed = logs.columns || [];
   const t = stats.totals || {};
   const pts = stats.points || [];

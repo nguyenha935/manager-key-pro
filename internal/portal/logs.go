@@ -340,6 +340,10 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 	span, bucket := rangeOf(name)
 	to := store.Now()
 	from := to - span
+	// Cột chia theo giờ của người xem: cột một ngày cắt theo giờ UTC thì với
+	// người ở Việt Nam bắt đầu lúc 7 giờ sáng.
+	tz := usage.TZOffset(r.URL.Query().Get("tz"))
+	đầu := usage.SlotStart(from, bucket, tz)
 
 	var totals struct {
 		Requests     int64 `json:"requests"`
@@ -367,7 +371,7 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, errQuery := s.db.SQL().Query(`
-		SELECT (started_at / ?) * ? AS slot,
+		SELECT (started_at - ?) / ? AS slot,
 		       COUNT(*),
 		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
@@ -375,8 +379,7 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(SUM(charged_micro), 0)
 		  FROM request_view
 		 WHERE user_id = ? AND started_at BETWEEN ? AND ?
-		 GROUP BY slot
-		 ORDER BY slot`, bucket, bucket, who.User.ID, from, to)
+		 GROUP BY slot`, đầu, bucket, who.User.ID, from, to)
 	if errQuery != nil {
 		fail(w, fmt.Errorf("đọc chuỗi thống kê: %w", errQuery))
 		return
@@ -391,15 +394,26 @@ func (s *Server) meStats(w http.ResponseWriter, r *http.Request) {
 		TotalTokens  int64 `json:"total_tokens"`
 		ChargedMicro int64 `json:"charged_micro"`
 	}
-	points := make([]point, 0, 32)
+	// Trả ĐỦ mọi cột của khoảng, cột không có lượt nào mang số 0: bỏ cột trống
+	// thì hai ngày cách xa nhau đứng cạnh nhau. Cả khoảng không có lượt nào thì
+	// danh sách rỗng, để trang nói ra bằng chữ.
+	points := []point{}
 	for rows.Next() {
+		var i int64
 		var p point
-		if errScan := rows.Scan(&p.At, &p.Requests, &p.Failed, &p.Canceled, &p.TotalTokens,
+		if errScan := rows.Scan(&i, &p.Requests, &p.Failed, &p.Canceled, &p.TotalTokens,
 			&p.ChargedMicro); errScan != nil {
 			fail(w, fmt.Errorf("đọc điểm thống kê: %w", errScan))
 			return
 		}
-		points = append(points, p)
+		if len(points) == 0 {
+			points = make([]point, (usage.SlotStart(to, bucket, tz)-đầu)/bucket+1)
+			for j := range points {
+				points[j].At = đầu + int64(j)*bucket
+			}
+		}
+		p.At = points[i].At
+		points[i] = p
 	}
 	if errRows := rows.Err(); errRows != nil {
 		fail(w, fmt.Errorf("duyệt chuỗi thống kê: %w", errRows))
@@ -457,7 +471,7 @@ func (s *Server) keyCheck(w http.ResponseWriter, r *http.Request) {
 	// chọn: trang dán key vào là thấy luôn, không phải chờ một lượt hỏi thứ
 	// hai. Đổi mốc hay đổi đại lượng thì mới gọi /v1/key/usage.
 	dung, errDung := usage.Report(s.db, usage.Input{
-		KeyID: key.ID, AllowGroups: nhómChoPhép,
+		TZ: r.URL.Query().Get("tz"), KeyID: key.ID, AllowGroups: nhómChoPhép,
 	})
 	if errDung != nil {
 		fail(w, errDung)
@@ -510,6 +524,7 @@ func (s *Server) meUsage(w http.ResponseWriter, r *http.Request) {
 		Range:       r.URL.Query().Get("range"),
 		Group:       r.URL.Query().Get("group"),
 		Metric:      r.URL.Query().Get("metric"),
+		TZ:          r.URL.Query().Get("tz"),
 		UserID:      who.User.ID,
 		AllowGroups: nhómChoPhép,
 	}
@@ -542,6 +557,7 @@ func (s *Server) keyUsage(w http.ResponseWriter, r *http.Request) {
 		Range:       r.URL.Query().Get("range"),
 		Group:       r.URL.Query().Get("group"),
 		Metric:      r.URL.Query().Get("metric"),
+		TZ:          r.URL.Query().Get("tz"),
 		KeyID:       key.ID,
 		AllowGroups: nhómChoPhép,
 	})

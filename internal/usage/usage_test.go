@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
@@ -34,13 +35,12 @@ func seedOutcome(t *testing.T, db *store.DB, id, outcome string, startedAt int64
 // bằng tổng bảng đỏ 13 trên 40 lần trên máy nhanh.
 func TestHangMoDungMocCuoiVaoCotCuoi(t *testing.T) {
 	db := newUsageDB(t)
-	rng := Range{Hours: 24, BucketM: 60}
-	from, bucketMs := int64(1_000_000_000), rng.BucketM*MinuteMs
-	to := from + rng.Hours*3600_000
+	from, bucketMs := int64(1_000_000_000), 60*MinuteMs
+	to := from + 24*bucketMs
 	seedOutcome(t, db, "dau", "ok", from)
 	seedOutcome(t, db, "cuoi", "ok", to)
 
-	out, err := Buckets(db, "started_at >= ? AND started_at <= ?", []any{from, to}, from, bucketMs, rng)
+	out, err := Buckets(db, "started_at >= ? AND started_at <= ?", []any{from, to}, from, bucketMs, 24)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +53,12 @@ func TestHangMoDungMocCuoiVaoCotCuoi(t *testing.T) {
 // thất bại hay thành công.
 func TestDemBaTrangThai(t *testing.T) {
 	db := newUsageDB(t)
-	rng := Range{Hours: 1, BucketM: 5}
 	from := int64(1_000_000_000)
 	for i, o := range []string{"ok", "ok", "canceled", "failed", "canceled"} {
 		seedOutcome(t, db, fmt.Sprint("r", i), o, from+int64(i)*1000)
 	}
 	cond, args := "started_at >= ? AND started_at <= ?", []any{from, from + 3600_000}
-	out, err := Buckets(db, cond, args, from, rng.BucketM*MinuteMs, rng)
+	out, err := Buckets(db, cond, args, from, 5*MinuteMs, 12)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,5 +144,69 @@ func TestMotKeyChiDemCuaKeyAy(t *testing.T) {
 	}
 	if tổng, _ := out["totals"].(Totals); tổng.Requests != 1 {
 		t.Errorf("tổng lượt gọi = %d, muốn 1", tổng.Requests)
+	}
+}
+
+// TestCotMotNgayLaNgayLichCuaNguoiXem: nhãn của cột một ngày chỉ ghi ngày, nên
+// cột phải bắt đầu lúc 0 giờ của người xem. Bản trước bắt đầu ở giờ hiện tại, và
+// một lượt lúc 02:00 ngày 20 có thể nằm dưới nhãn 19.
+func TestCotMotNgayLaNgayLichCuaNguoiXem(t *testing.T) {
+	db := newUsageDB(t)
+	vn := time.FixedZone("VN", 7*3600)
+	nay := time.Now().In(vn)
+	ngày := time.Date(nay.Year(), nay.Month(), nay.Day()-3, 0, 0, 0, 0, vn)
+	seedOutcome(t, db, "sang", "ok", ngày.Add(2*time.Hour).UnixMilli())
+	seedOutcome(t, db, "vua", "ok", store.Now())
+
+	for khoảng, số := range map[string]int{"30d": 31, "60d": 61, "90d": 91} {
+		out, err := Report(db, Input{Range: khoảng, TZ: "-420"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cột := out["buckets"].([]Bucket)
+		if len(cột) != số {
+			t.Fatalf("%s có %d cột, muốn %d", khoảng, len(cột), số)
+		}
+		var tổng int64
+		for _, b := range cột {
+			if giờ := time.UnixMilli(b.Start).In(vn).Format("15:04:05.000"); giờ != "00:00:00.000" {
+				t.Fatalf("%s: cột bắt đầu lúc %s giờ người xem, muốn 0 giờ", khoảng, giờ)
+			}
+			if b.Start == ngày.UnixMilli() && b.Requests != 1 {
+				t.Errorf("%s: cột ngày %s có %d lượt, muốn 1", khoảng, ngày.Format("02/01"), b.Requests)
+			}
+			tổng += b.Requests
+		}
+		if cuối := cột[số-1]; cuối.Requests != 1 || tổng != out["totals"].(Totals).Requests {
+			t.Errorf("%s: cột cuối %d lượt, tổng các cột %d, tổng bảng %d; muốn 1, 2 và 2",
+				khoảng, cuối.Requests, tổng, out["totals"].(Totals).Requests)
+		}
+	}
+}
+
+// Cột ngắn hơn một ngày ghi cả giờ phút, nên vẫn chạy từ đúng mốc đầu khoảng,
+// múi giờ nào cũng vậy.
+func TestCotNganHonMotNgayGiuMocDauKhoang(t *testing.T) {
+	db := newUsageDB(t)
+	for khoảng, số := range map[string]int{"1h": 12, "5h": 20, "10h": 20, "1d": 24, "7d": 28} {
+		out, err := Report(db, Input{Range: khoảng, TZ: "-420"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cột := out["buckets"].([]Bucket)
+		if len(cột) != số || cột[0].Start != out["from"].(int64) {
+			t.Errorf("%s: %d cột từ %d, muốn %d cột từ %v", khoảng, len(cột), cột[0].Start, số, out["from"])
+		}
+	}
+}
+
+func TestTZOffset(t *testing.T) {
+	for raw, phút := range map[string]int64{
+		"-420": 420, "300": -300, "0": 0, "": 0, "abc": 0, "99999999999999999999": 0,
+		"-99999": 840, "99999": -840,
+	} {
+		if got := TZOffset(raw); got != phút*MinuteMs {
+			t.Errorf("TZOffset(%q) = %d phút, muốn %d", raw, got/MinuteMs, phút)
+		}
 	}
 }

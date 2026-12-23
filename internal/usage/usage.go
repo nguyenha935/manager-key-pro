@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/plans"
@@ -24,6 +25,27 @@ import (
 
 // MinuteMs là một phút tính bằng mili giây.
 const MinuteMs int64 = 60 * 1000
+
+// dayMs là một ngày tính bằng mili giây.
+const dayMs = 24 * 60 * MinuteMs
+
+// TZOffset đọc tham số tz mà trang gửi kèm (getTimezoneOffset của trình duyệt:
+// số phút UTC trừ giờ địa phương) thành số mili giây CỘNG vào một mốc để ra giờ
+// địa phương. Vắng hay không đọc được là 0, tức theo giờ UTC; ngoài ±14 giờ thì
+// kẹp lại, vì không múi giờ nào rộng hơn.
+func TZOffset(tz string) int64 {
+	minutes, err := strconv.ParseInt(strings.TrimSpace(tz), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return -min(max(minutes, -14*60), 14*60) * MinuteMs
+}
+
+// SlotStart là mốc đầu của cột chứa at, khi các cột dài slotMs và chia theo giờ
+// địa phương của người xem.
+func SlotStart(at, slotMs, tzOffset int64) int64 {
+	return (at+tzOffset)/slotMs*slotMs - tzOffset
+}
 
 // ErrBadInput là câu hỏi sai, không phải hệ hỏng: mốc không có, nhóm không mở,
 // đại lượng không có. Hai người gọi dịch nó thành 400 theo cách của mình.
@@ -190,6 +212,8 @@ type Input struct {
 	Range  string
 	Group  string
 	Metric string
+	// TZ là múi giờ của người xem, xem TZOffset.
+	TZ string
 
 	KeyID    string
 	UserID   string
@@ -261,7 +285,16 @@ func Report(db *store.DB, in Input) (map[string]any, error) {
 	// của bảng không khớp tổng của biểu đồ ngay cạnh nó.
 	cond, args := Where(in, from, now)
 
-	buckets, errBuckets := Buckets(db, cond, args, from, bucketMs, rng)
+	// Nhãn của cột một ngày chỉ ghi ngày, nên cột phải là một ngày lịch của người
+	// xem: hai cột ở hai đầu có thể là ngày chưa trọn. Cột ngắn hơn ghi cả giờ
+	// phút, nên cứ chạy từ mốc đầu khoảng.
+	start, count := from, rng.Hours*60/rng.BucketM
+	if bucketMs >= dayMs {
+		tz := TZOffset(in.TZ)
+		start = SlotStart(from, bucketMs, tz)
+		count = (SlotStart(now, bucketMs, tz)-start)/bucketMs + 1
+	}
+	buckets, errBuckets := Buckets(db, cond, args, start, bucketMs, count)
 	if errBuckets != nil {
 		return nil, errBuckets
 	}
@@ -334,13 +367,8 @@ func Where(in Input, from, to int64) (string, []any) {
 	return strings.Join(where, " AND "), args
 }
 
-// Buckets dựng các cột của biểu đồ.
-func Buckets(db *store.DB, cond string, args []any, from, bucketMs int64,
-	rng Range) ([]Bucket, error) {
-	count := int(rng.Hours * 60 / rng.BucketM)
-	if count <= 0 {
-		count = 1
-	}
+// Buckets dựng count cột của biểu đồ, cột đầu bắt đầu ở from.
+func Buckets(db *store.DB, cond string, args []any, from, bucketMs, count int64) ([]Bucket, error) {
 	out := make([]Bucket, count)
 	for i := range out {
 		out[i].Start = from + int64(i)*bucketMs
@@ -376,7 +404,7 @@ func Buckets(db *store.DB, cond string, args []any, from, bucketMs int64,
 		}
 		// Câu lệnh đã chặn mốc ngoài khoảng, nhưng một hàng có mốc lạ sẽ làm
 		// tràn mảng; bỏ qua hàng đó chứ không để cả tiến trình dừng.
-		if b < 0 || int(b) >= count {
+		if b < 0 || b >= count {
 			continue
 		}
 		start := out[b].Start

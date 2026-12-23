@@ -136,6 +136,15 @@ node scripts/webcheck/bam_dup.js
 say "lệnh mua xong thì báo xong, dù máy chủ bận ngay sau đó"
 node scripts/webcheck/mua_xong.js
 
+say "nút Tải thêm key thêm key thật"
+node scripts/webcheck/tai_them_key.js
+
+say "biểu đồ chia cột theo múi giờ người xem"
+node scripts/webcheck/mui_gio.js
+
+say "hai người dùng thay nhau trong một tab, đăng xuất hỏng thì báo"
+node scripts/webcheck/phien_khach.js
+
 say "gắn và gỡ Telegram hỏi mật khẩu trước"
 node scripts/webcheck/go_telegram.js
 

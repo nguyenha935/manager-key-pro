@@ -204,7 +204,7 @@ func usersCreate(a *App, c *Ctx) (any, error) {
 // systemUsername là tài khoản giữ mọi key không chọn chủ. Xoá nó là làm mồ côi
 // cách tạo key nhanh, nên nó là ngoại lệ DUY NHẤT của luật "xoá theo ý người
 // vận hành".
-const systemUsername = "system"
+const systemUsername = account.SystemUsername
 
 func isSystemUser(a *App, id string) bool {
 	var username string

@@ -169,6 +169,10 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
+	if làTênHệThống(in.Username) {
+		writeErr(w, http.StatusBadRequest, "tên này dành cho hệ thống, chọn tên khác")
+		return
+	}
 	minLen := s.settingInt(settingMinPasswordLen, defaultMinPasswordLen)
 	if len([]rune(in.Password)) < minLen {
 		writeErr(w, http.StatusBadRequest,
@@ -240,6 +244,12 @@ func (s *Server) authRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.issueSession(w, r, user)
+}
+
+// làTênHệThống nói một tên khách tự chọn có phải tên của tài khoản hệ thống,
+// không phân biệt hoa thường: "System" trên màn hình quản trị cũng đủ để nhầm.
+func làTênHệThống(tên string) bool {
+	return strings.EqualFold(tên, account.SystemUsername)
 }
 
 // câuThiếuMãGiớiThiệu nói người đăng ký sai ở đâu: chưa nhập mã, hay mã nhập
@@ -577,7 +587,7 @@ func (s *Server) vàoBằngTelegram(w http.ResponseWriter, r *http.Request, tele
 func telegramUsername(fields map[string]string, telegramID int64) (string, string) {
 	duPhong := "tg" + strconv.FormatInt(telegramID, 10)
 	name := strings.TrimSpace(fields["username"])
-	if name == "" {
+	if name == "" || làTênHệThống(name) {
 		return duPhong, duPhong
 	}
 	return name, duPhong

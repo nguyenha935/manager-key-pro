@@ -1,6 +1,9 @@
 package portal
 
 import (
+	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -95,5 +98,33 @@ func TestTenTelegramTrungThiLuiVeTenRieng(t *testing.T) {
 	tên, dựPhòng = telegramUsername(map[string]string{}, 777)
 	if tên != "tg777" || dựPhòng != "tg777" {
 		t.Errorf("tên Telegram rỗng phải cho cả hai bằng tg777, nhận %q và %q", tên, dựPhòng)
+	}
+}
+
+// Tên "system" là tài khoản giữ các key không chọn chủ, và trang quản trị nhận
+// ra nó bằng tên: khách lấy được tên ấy là được chọn sẵn làm chủ mọi key mới.
+func TestKhachKhongLayDuocTenHeThong(t *testing.T) {
+	h := newHarness(t)
+	h.set(settingRegistrationOpen, "1")
+	for _, tên := range []string{"system", "System", " SYSTEM "} {
+		status, body := h.call(h.client(), "POST", "/auth/register",
+			map[string]string{"username": tên, "password": "matkhaurat-dai"}, nil)
+		if status != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body["error"]), "chọn tên khác") {
+			t.Errorf("đăng ký tên %q trả %d %v, muốn 400 và lời bảo chọn tên khác", tên, status, body)
+		}
+	}
+	// Tên chỉ CHỨA chữ ấy là tên bình thường.
+	h.register("systemone", "matkhaurat-dai")
+
+	// Đường Telegram tự đặt tên theo @username, nên phải lùi về tên dự phòng.
+	bậtTelegram(t, h)
+	c := h.client()
+	nonce, _ := xinVé(t, h, c, map[string]any{})
+	if status, body := gõMã(h, c, nonce, startLấyMã(t, h, nonce, 777, "System")); status != http.StatusOK {
+		t.Fatalf("đăng ký bằng Telegram trả %d %v", status, body)
+	}
+	_, body := h.call(c, "GET", "/me", nil, nil)
+	if user, _ := body["user"].(map[string]any); user["username"] != "tg777" {
+		t.Errorf("tài khoản Telegram mang tên %v, muốn tg777", user["username"])
 	}
 }

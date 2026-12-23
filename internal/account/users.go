@@ -48,6 +48,11 @@ const (
 	RoleAdmin = "admin"
 )
 
+// SystemUsername là tên tài khoản giữ mọi key không chọn chủ. Trang quản trị nhận
+// ra tài khoản ấy BẰNG TÊN và chọn sẵn nó khi tạo key, nên chỉ người vận hành
+// được đặt tên này.
+const SystemUsername = "system"
+
 // Trạng thái tài khoản.
 const (
 	StatusActive   = "active"
