@@ -298,7 +298,10 @@ func stats(a *App, c *Ctx) (any, error) {
 		{`SELECT COUNT(1) FROM keys`, &totalKeys},
 		{`SELECT COUNT(1) FROM users`, &totalUsers},
 		{`SELECT COUNT(1) FROM users WHERE status = 'pending'`, &pendingUsers},
-		{`SELECT COALESCE(SUM(delta), 0) FROM credit_ledger WHERE reason = 'recharge'`, &revenue},
+		// Cộng theo từng người và không để ai âm: sổ cũ ghi mọi lần trừ ví là recharge, kể cả
+		// khi tiền trong ví là số dư nhập từ hệ khác hay tiền thưởng.
+		{`SELECT COALESCE(SUM(MAX(nap, 0)), 0) FROM (
+			SELECT SUM(delta) AS nap FROM credit_ledger WHERE reason = 'recharge' GROUP BY user_id)`, &revenue},
 		{`SELECT COUNT(1) FROM orders WHERE status = 'paid'`, &paidOrders},
 	} {
 		if err := a.DB.SQL().QueryRow(q.sql).Scan(q.into); err != nil {

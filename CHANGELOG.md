@@ -67,8 +67,8 @@
 - **Key đã thu hồi có nút Bật lại; chặn hay lưu trữ tài khoản phải xác nhận.** Menu không mời chặn tài
   khoản `system`, và khách tự đăng ký không lấy được tên ấy.
 - **Hộp nạp ví nói rõ thưởng giới thiệu không tự thu lại** khi trừ tiền nạp nhầm, và có ô Loại để
-  ghi lần thu thưởng về là điều chỉnh. Số "User nạp" ở Tổng quan trừ các khoản nạp nhầm đã thu lại, nên
-  có thể thấp hơn trước. Hộp xoá key hiện đúng phần còn lại.
+  ghi lần thu thưởng về là điều chỉnh. Số "User nạp" ở Tổng quan trừ các khoản nạp nhầm đã thu lại, tính
+  riêng từng người, nên có thể thấp hơn trước. Hộp xoá key hiện đúng phần còn lại.
 - **Đặt tỷ giá bằng tay không còn hiện lỗi của lần tự lấy trước đó.** Lưu giá cho model có nhiều nhãn
   trong tên, như "X (Preview) (Free)", không còn báo lỗi sau khi giá đã được lưu.
 - **Biểu đồ chia cột theo ngày trên máy người xem.** Biểu đồ 7 và 30 ngày của khách, và khối Hạn mức
