@@ -93,7 +93,7 @@ func TestRerankE2ECohereV1V2SearchUnitsVaGoiLuot(t *testing.T) {
 	if err := h.db.SQL().QueryRow(`
 		SELECT r.kind, r.outcome, s.cost_micro, s.billed_requests
 		  FROM requests r JOIN settlements s ON s.request_id = r.request_id
-		 ORDER BY r.started_at DESC LIMIT 1`).Scan(&kind, &outcome, &costMicro, &billedReq); err != nil {
+		 ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`).Scan(&kind, &outcome, &costMicro, &billedReq); err != nil {
 		t.Fatal(err)
 	}
 	if kind != "rerank" || outcome != "ok" || costMicro != 4000 || billedReq != 1 {
@@ -156,7 +156,7 @@ func TestRerankE2EVoyageVaTEIUocLuongCrossEncoder(t *testing.T) {
 		t.Fatalf("Voyage trả %d: %s", rec1.Code, rec1.Body.String())
 	}
 	var cost1 int64
-	_ = h.db.SQL().QueryRow(`SELECT cost_micro FROM settlements ORDER BY settled_at DESC LIMIT 1`).Scan(&cost1)
+	_ = h.db.SQL().QueryRow(`SELECT cost_micro FROM settlements ORDER BY settled_at DESC, rowid DESC LIMIT 1`).Scan(&cost1)
 	if cost1 != 120 {
 		t.Fatalf("Voyage cost_micro = %d, muốn 120", cost1)
 	}
@@ -172,7 +172,7 @@ func TestRerankE2EVoyageVaTEIUocLuongCrossEncoder(t *testing.T) {
 	}
 	var src2 string
 	var cost2 int64
-	_ = h.db.SQL().QueryRow(`SELECT token_source, cost_micro FROM settlements ORDER BY settled_at DESC LIMIT 1`).Scan(&src2, &cost2)
+	_ = h.db.SQL().QueryRow(`SELECT token_source, cost_micro FROM settlements ORDER BY settled_at DESC, rowid DESC LIMIT 1`).Scan(&src2, &cost2)
 	if src2 != "estimated" || cost2 <= 0 {
 		t.Fatalf("TEI ước lượng: source=%q cost=%d, muốn estimated và >0", src2, cost2)
 	}
@@ -426,7 +426,7 @@ func TestRerankQA2TatModelChanNgayTaiGateKhongMoHoldVaKhongVaoOwnModels(t *testi
 		t.Fatalf("rr-off đã tắt không được phục vụ")
 	}
 	var finBy, errCode string
-	if err := h.db.SQL().QueryRow(`SELECT finalized_by, error_code FROM requests ORDER BY started_at DESC LIMIT 1`).Scan(&finBy, &errCode); err != nil {
+	if err := h.db.SQL().QueryRow(`SELECT finalized_by, error_code FROM requests ORDER BY started_at DESC, rowid DESC LIMIT 1`).Scan(&finBy, &errCode); err != nil {
 		t.Fatal(err)
 	}
 	if finBy != "policy" || errCode != "model_not_served" {

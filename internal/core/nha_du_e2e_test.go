@@ -88,7 +88,7 @@ func TestRerankE2ECloudflareWorkersAI(t *testing.T) {
 	}
 	var src string
 	var cost int64
-	_ = h.db.SQL().QueryRow(`SELECT token_source, cost_micro FROM settlements ORDER BY settled_at DESC LIMIT 1`).Scan(&src, &cost)
+	_ = h.db.SQL().QueryRow(`SELECT token_source, cost_micro FROM settlements ORDER BY settled_at DESC, rowid DESC LIMIT 1`).Scan(&src, &cost)
 	if src != "estimated" || cost <= 0 {
 		t.Fatalf("Workers AI không khai token: source=%q cost=%d, muốn estimated và >0", src, cost)
 	}
