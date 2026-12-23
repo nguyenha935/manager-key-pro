@@ -1,4 +1,4 @@
-{"message":{"content":[],"id":"msg_01wkJHE3PSDCY68FR6Tu1i7CR5","model":"claude-opus-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":58350,"output_tokens":0}},"type":"message_start"}
+{"message":{"content":[],"id":"msg_00000000000000000000000000","model":"claude-opus-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":58350,"output_tokens":0}},"type":"message_start"}
 {"type":"ping"}
 {"content_block":{"signature":"","thinking":"","type":"thinking"},"index":0,"type":"content_block_start"}
 {"delta":{"thinking":"xx","type":"thinking_delta"},"index":0,"type":"content_block_delta"}
@@ -454,7 +454,7 @@
 {"delta":{"text":"xxxxxxxxxxxxxx","type":"text_delta"},"index":1,"type":"content_block_delta"}
 {"type":"ping"}
 {"index":1,"type":"content_block_stop"}
-{"content_block":{"id":"toolu_1d931737f1684282aa0c5542","input":{},"name":"Bash","type":"tool_use"},"index":2,"type":"content_block_start"}
+{"content_block":{"id":"toolu_000000000000000000000000","input":{},"name":"Bash","type":"tool_use"},"index":2,"type":"content_block_start"}
 {"delta":{"partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"input_json_delta"},"index":2,"type":"content_block_delta"}
 {"delta":{"partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"input_json_delta"},"index":2,"type":"content_block_delta"}
 {"delta":{"partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"input_json_delta"},"index":2,"type":"content_block_delta"}

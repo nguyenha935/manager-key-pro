@@ -36,7 +36,7 @@ ca() {
 ca "bản shadow khớp mã băm" 0 "$sha" "$(shadow manager-key-pro "$h")"
 ca "bản shadow mang mã băm khác" 1 "$sha" "$(shadow manager-key-pro "$khac")"
 ca "có cả bản cũ lẫn bản khớp" 0 "$sha" "$(shadow manager-key-pro "$khac")" "$(shadow manager-key-pro "$h")"
-ca "chỉ có plugin khác mang cùng mã băm" 1 "$sha" "$(shadow kiro-ha "$h")"
+ca "chỉ có plugin khác mang cùng mã băm" 1 "$sha" "$(shadow plugin-khac "$h")"
 ca "CPA cũ ánh xạ thẳng tệp đã deploy" 0 "$sha" "$(goc)"
 ca "CPA cũ còn giữ bản đã bị thay" 1 "$sha" "$(goc ' (deleted)')"
 ca "CPA cũ giữ cả bản đã bị thay lẫn tệp mới" 1 "$sha" "$(goc ' (deleted)')" "$(goc)"

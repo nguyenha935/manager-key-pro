@@ -30,15 +30,14 @@ type Prober interface {
 	// NeedsOAuth nói đường dò này có đòi access token OAuth hay không.
 	//
 	// Nó có mặt trong giao diện, không phải một giao diện phụ tuỳ chọn, để mỗi
-	// probe mới BUỘC phải quyết định. Số đo buộc phải có nó: cả 17 credential
-	// mang tên nhà cung cấp claude trên máy này đều là claude:apikey trỏ vào
-	// reseller, không một cái nào là Claude OAuth, nên một màn hình hỏi "nhà
+	// probe mới BUỘC phải quyết định. Một credential mang tên nhà cung cấp claude
+	// có thể khai bằng api-key chứ không phải OAuth, nên một màn hình hỏi "nhà
 	// cung cấp này dò được không" sẽ mời người vận hành bấm một đường không
 	// bao giờ ra số. Câu hỏi đúng là "CREDENTIAL này dò được không".
 	NeedsOAuth() bool
 }
 
-// Cadence là loại chu kỳ của một bể hạn mức. Cậu chốt nguyên tắc: nhanh cho
+// Cadence là loại chu kỳ của một bể hạn mức. Người vận hành chốt nguyên tắc: nhanh cho
 // đúng, chậm cho an toàn.
 type Cadence string
 
@@ -96,9 +95,9 @@ type HTTPResponse struct {
 // registered là bảng đăng ký. Khoá là cặp nhà cung cấp và host của base URL,
 // KHÔNG chỉ tên nhà cung cấp.
 //
-// VÌ SAO LÀ CẶP. Chín credential dạng openai-compatibility trên máy thật trải
-// trên BẢY base URL khác nhau, mỗi nơi một API số dư riêng. Khoá theo một tên
-// "openai-compatibility" thì bảy nơi ấy phải chen nhau vào một probe; khoá
+// VÌ SAO LÀ CẶP. Các credential dạng openai-compatibility trải trên nhiều base
+// URL khác nhau, mỗi nơi một API số dư riêng. Khoá theo một tên
+// "openai-compatibility" thì mọi nơi ấy phải chen nhau vào một probe; khoá
 // theo cặp thì thêm một nơi là thêm một dòng.
 //
 // Nhà cung cấp máy chủ CHƯA hỗ trợ vẫn khai được: probe ngồi im cho tới khi có
@@ -110,15 +109,15 @@ var registered = map[string]Prober{}
 //
 // Hai lý do, và lý do thứ hai là lý do quyết định.
 //
-// Một, số đo ngày 2026-09-15 trên sáu reseller của máy này, thử bốn quy ước API
+// Một, số đo ngày 2026-09-15 trên vài cổng tương thích OpenAI, thử bốn quy ước API
 // số dư (dashboard/billing/subscription, api/user/self, v1/credits,
 // v1/user/balance):
 //
 //	một nơi    subscription 200, usage 200
 //	một nơi    403 tất cả
-//	bốn nơi    404 tất cả
+//	còn lại    404 tất cả
 //
-// Năm trong sáu nơi không có API nào. Nơi duy nhất trả lời thì khai
+// Phần lớn không có API nào. Nơi duy nhất trả lời thì khai
 // hard_limit_usd bằng 100.000.000, tức cách bảng điều khiển New-API viết "không
 // giới hạn", nên có mức tiêu mà không có trần để chia: không ra phần trăm nào.
 //
@@ -132,9 +131,9 @@ var registered = map[string]Prober{}
 // lần gọi. Mang khoá sang gói này là phá đúng tính chất ấy, để lấy một con số
 // mà năm trong sáu nơi không có và nơi thứ sáu không quy ra được phần trăm.
 //
-// Nên hai mươi lăm credential khai trong config dùng NGUỒN BỊ ĐỘNG từ tiêu đề
+// Nên credential khai trong config dùng NGUỒN BỊ ĐỘNG từ tiêu đề
 // phản hồi, thứ không cần khoá nào cả, cộng với trần thủ công. Đó cũng là nơi
-// 5.684 tiêu đề Anthropic-Ratelimit-Requests-* đang về.
+// các tiêu đề Anthropic-Ratelimit-Requests-* đang về.
 
 // Register khai một probe. Provider so không phân biệt chữ hoa thường;
 // baseHost rỗng là "mọi base URL của nhà cung cấp này".
@@ -166,10 +165,8 @@ func Registered() []string {
 // Probeable nói MỘT credential có dò được hay không, và nó hỏi cả loại của
 // credential chứ không chỉ tên nhà cung cấp.
 //
-// Số đo buộc phải có hàm này: cả 17 credential mang tên nhà cung cấp "claude"
-// trên máy này đều là claude:apikey trỏ vào reseller, không một cái nào là
-// Claude OAuth, nên hỏi theo tên nhà cung cấp là đưa 17 credential vào một
-// vòng dò mà lần nào cũng trả về "không đọc được token".
+// Credential mang tên nhà cung cấp "claude" có thể khai bằng api-key chứ không
+// phải OAuth, nên hỏi theo tên nhà cung cấp là đưa chúng vào một vòng dò mà lần nào cũng trả về "không đọc được token".
 //
 // kind là chuỗi máy chủ đặt: "oauth" cho credential đăng nhập, và những dạng
 // khác như "claude:apikey" hay "openai-compatibility:<tên>" cho khoá api.

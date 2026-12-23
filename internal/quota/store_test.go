@@ -140,9 +140,8 @@ func TestChưaĐặtTrầnVẫnDòĐượcCredentialOAuth(t *testing.T) {
 
 // Credential api-key KHÔNG được đưa vào vòng dò của một đường đòi OAuth.
 //
-// Cả 17 credential mang tên nhà cung cấp claude trên máy thật đều là
-// claude:apikey trỏ vào reseller. Đưa chúng vào vòng là mỗi lượt thêm 17 lần
-// thử chắc chắn thất bại, và bảng hạn mức đầy ghi chú lỗi cho một điều không
+// Credential claude khai bằng api-key không phải OAuth. Đưa chúng vào vòng là mỗi
+// lượt thêm từng ấy lần thử chắc chắn thất bại, và bảng hạn mức đầy ghi chú lỗi cho một điều không
 // phải lỗi.
 func TestApikeyKhôngVàoVòngDòCủaĐườngĐòiOAuth(t *testing.T) {
 	db := mởDB(t)

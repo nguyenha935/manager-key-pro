@@ -287,8 +287,8 @@ func TestChỉCóNguồnBịĐộngVẫnVàoVòngDò(t *testing.T) {
 //
 // Bản trước xếp "chưa dò lần nào trước", và nó chỉ đúng ở lượt quét nguội đầu:
 // khi mọi credential đã có hàng thì khoá xếp bằng nhau hết, thứ tự rơi về id, và
-// cửa sổ tám credential ghim cứng vào đúng tám id đầu mãi mãi. Trên máy thật
-// điều đó nghĩa là 39 credential kiro không bao giờ được dò lại nữa.
+// cửa sổ tám credential ghim cứng vào đúng tám id đầu mãi mãi: các credential
+// đứng sau không bao giờ được dò lại nữa.
 func TestCửaSổQuayVòngTheoMốcThửLầnCuối(t *testing.T) {
 	db := mởDB(t)
 	thêmCredential(t, db, "aaa-vua-thu", "codex", "oauth", "")

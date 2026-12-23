@@ -502,8 +502,7 @@ let _liveTimers = [];
 /* Mỗi nhịp chờ lượt trước về rồi mới gửi lượt mới, và nghỉ khi tab bị ẩn.
  * Bản trước gửi đều tay bất kể lượt trước: ngày 2026-11-13 khối thống kê tốn
  * ba tới năm giây mà nhịp là ba giây, các lượt chồng lên nhau, hai tab mở cả
- * ngày gửi 12.635 lượt, và từ 14:08 tới 14:19 plugin nghẽn tới mức khách nhận
- * 401. */
+ * ngày gửi hơn mười nghìn lượt, và plugin nghẽn tới mức khách nhận 401. */
 function liveEvery(ms, fn){
   let dangChay = false;
   const id = setInterval(async () => {
@@ -1168,7 +1167,7 @@ let _pkgCache = [];
 let keysFilter = {q:'', state:''};
 const userNameOf = id => { const u = _usersCache.find(x => x.id === id); return u ? u.username : (id || '-'); };
 /* DANH TÍNH TELEGRAM của một tài khoản: @username (bấm mở Telegram) và tên hiện,
- * thay cho mã số mà trước đây không ai đọc ra là ai (Cậu báo 2026-10-05). Danh
+ * thay cho mã số mà trước đây không ai đọc ra là ai (người vận hành báo 2026-10-05). Danh
  * tính chưa có (vừa gắn, lượt soát chưa chạy) thì hiện mã số kèm nhãn. */
 function tgTay(u){
   if (!u || !u.telegram_id) return '';
@@ -1944,7 +1943,7 @@ async function deleteKey(id){
     }, true);
 }
 /* Gia hạn: dời hạn key, dời hạn dùng của từng gói, và nạp thêm vào từng dòng
- * hạn mức. Hạn key và hạn gói là HAI thứ (Cậu chốt 2026-10-05): bản trước dời
+ * hạn mức. Hạn key và hạn gói là HAI thứ (người vận hành chốt 2026-10-05): bản trước dời
  * hạn key là kéo hạn mọi gói trọn đời theo, còn gói đặt lại theo chu kỳ thì
  * không dời được chút nào. */
 async function renewKey(id){
@@ -2030,7 +2029,7 @@ async function renderKeyPage(){
    * Chỉ renderPricing nạp nó, nên ở trang chi tiết key _quotaRows luôn rỗng,
    * quotaOf() luôn trả rỗng, và ô hạn mức trong khối gán credential chưa bao
    * giờ vẽ được một thanh nào: nó luôn rơi xuống nhánh chữ dự phòng. Đống chữ
-   * ấy chính là thứ Cậu thấy. Một hàm vẽ đúng mà dữ liệu không tới thì vẫn là
+   * ấy chính là thứ người vận hành thấy. Một hàm vẽ đúng mà dữ liệu không tới thì vẫn là
    * một ô sai. */
   const [k, users, auths, models, prices, mults, quota, pkgs] = await Promise.all([
     apiGet('/keys/state?id='+encodeURIComponent(currentKeyID)),
@@ -2180,7 +2179,7 @@ function replenishLine(lineID, unit){
 }
 /* Đọc ô TRƯỚC khi đóng hộp. closeDialog gỡ hộp khỏi trang, và bản trước đóng
  * trước rồi mới đọc, nên mọi lần bấm Nạp đều gửi amount null và nhận 500
- * (Cậu báo 2026-12-20). Số sai thì giữ hộp mở để sửa. */
+ * (người vận hành báo 2026-12-20). Số sai thì giữ hộp mở để sửa. */
 function replenishSave(lineID, unit){
   const raw = val('rl-amt').trim(), amount = quotaFromInput(raw, unit);
   if (!raw || !isFinite(amount) || amount === 0){ bad('Nhập số nạp thêm', 'Số phải khác 0.'); return; }
@@ -2189,7 +2188,7 @@ function replenishSave(lineID, unit){
 }
 /* Hạn dùng là của CẢ GÓI, nên nút nằm trên thẻ gói. Bản trước đặt "Dời hạn
  * dòng này" trên từng dòng và nó chỉ chạy với dòng trọn đời: bấm trên một gói
- * đặt lại theo chu kỳ trả "không tìm thấy" (Cậu báo 2026-10-05). Ô có giờ phút
+ * đặt lại theo chu kỳ trả "không tìm thấy" (người vận hành báo 2026-10-05). Ô có giờ phút
  * vì gói mua vài ngày hết hạn đúng giờ đã mua. */
 function planDeadline(keyID, groupID, validUntil){
   showDialog({ head:'Đổi hạn dùng gói', width: 420,
@@ -2860,7 +2859,7 @@ async function showPackageForm(id){
   const hop = showDialog({ head: p.id ? 'Sửa gói' : 'Tạo gói', width: 760,
     /* CẢNH BÁO NẰM TRONG HỘP THOẠI, và nhãn nút nói đúng hậu quả. Đổi NỘI DUNG
      * là TẠO GÓI MỚI rồi cho gói này ngừng bán; đổi phần trưng bày thì lưu tại
-     * chỗ (Cậu chốt 2026-10-05). Cảnh báo chỉ hiện khi thứ đang gõ thật sự đổi
+     * chỗ (người vận hành chốt 2026-10-05). Cảnh báo chỉ hiện khi thứ đang gõ thật sự đổi
      * nội dung, và nó đứng ngay trên nút chứ không nằm trong một hộp xác nhận
      * thứ hai. Máy chủ vẫn tự so để quyết (plans.SameOffer). */
     body: (p.id ? '<p class="note warn" id="pk-canhbao" style="margin-bottom:14px;display:none">Đổi giá, thời hạn, hạn mức, credential, model, rate limit hay preset của key là <b>tạo một gói mới</b> với nội dung dưới đây, và cho gói <b>'+esc(p.name||'')+'</b> ngừng bán. Gói cũ không mất: key đã mua nó vẫn dùng tới khi cạn.</p>'
@@ -3138,7 +3137,7 @@ function cacheCell(value, from){
 }
 /* Hệ số hold mặc định đặt NGAY TẠI BẢNG GIÁ, cạnh đúng cột nó chi phối.
  *
- * Đây là chỗ Cậu chỉ ra: hệ số hold của từng model đều đặt được ở trang này,
+ * Đây là chỗ người vận hành chỉ ra: hệ số hold của từng model đều đặt được ở trang này,
  * mà chỗ đặt cho TẤT CẢ thì không có, nên bản trước đẻ ra một hệ số khác ở
  * trang Hệ thống rồi nhân chồng lên. Nay chỉ còn một con số, và nó là mặc định
  * cho mọi model không đặt riêng. */
@@ -3357,11 +3356,10 @@ function quotaKhoaDo(provider, baseURL){
 /* quotaProbeable nói CREDENTIAL NÀY có đường dò không, và nó nhận cả credential
  * chứ không chỉ tên nhà cung cấp.
  *
- * VÌ SAO PHẢI LÀ TỪNG CREDENTIAL. Đo trên máy thật: cả 17 credential mang tên
- * nhà cung cấp "claude" đều là claude:apikey trỏ vào reseller, không một cái
- * nào là Claude OAuth. Bản trước hỏi theo tên nhà cung cấp nên hiện nút Dò hạn
- * mức cho cả 17 hàng, mời người vận hành bấm một đường /api/oauth/usage không
- * bao giờ ra số. Nay khoá nào đòi OAuth thì credential phải thật là dạng oauth
+ * VÌ SAO PHẢI LÀ TỪNG CREDENTIAL. Credential mang tên nhà cung cấp "claude" có
+ * thể khai bằng api-key chứ không phải OAuth. Bản trước hỏi theo tên nhà cung cấp
+ * nên hiện nút Dò hạn mức cho cả những hàng ấy, mời người vận hành bấm một đường
+ * /api/oauth/usage không bao giờ ra số. Nay khoá nào đòi OAuth thì credential phải thật là dạng oauth
  * mới coi là dò được. */
 function quotaProbeable(a){
   const khoa = quotaKhoaDo(a && a.provider, a && a.base_url);
@@ -3386,7 +3384,7 @@ function quotaVuongOAuth(a){
  *
  * Bản trước vẽ mọi bể bằng quotaCell, mỗi bể ba dòng kèm tên nguồn và mốc đọc.
  * Một credential antigravity có bốn bể, nên một hàng bảng thành mười hai dòng
- * chữ. Cậu chốt: một thanh duy nhất, không bày chữ.
+ * chữ. Người vận hành chốt: một thanh duy nhất, không bày chữ.
  *
  * BỂ NÀO ĐƯỢC CHỌN: bể đã dùng NHIỀU NHẤT, vì đó là bể chặn trước. Chọn bể
  * rộng nhất hay chọn bể đầu danh sách đều nói một credential sắp cạn là còn
@@ -3476,8 +3474,7 @@ function pricingCredTab(providers){
     + '<p class="sub" style="margin:-6px 0 10px;font-size:12.5px">Cột Hệ số ở đây là chính dòng trong tab Hệ số, một bản ghi, sửa ở đâu cũng là một. Cột Lượt gọi đếm lượt CPA gọi lên nhà cung cấp bằng credential này, dạng thành công / lỗi.</p>'
     /* KHÔNG có cột hạn mức ở đây. Hạn mức thuộc phần chọn credential của từng
      * key, nơi con số ấy được dùng để đặt trần; bảng này là danh mục credential
-     * của máy chủ. Em từng thêm một cột hạn mức vào đây mà không ai yêu cầu, và
-     * chính nó gây lỗi giao diện. */
+     * của máy chủ. Bản trước có cột ấy và nó gây lỗi giao diện. */
     /* THỨ TỰ Ở ĐÂY PHẢI KHỚP THỨ TỰ CÁC Ô td Ở TRÊN. Đợt trước đổi chỗ hai ô
      * mà để nguyên hàng này, nên "Nguồn phát hiện" đứng trên ô hệ số và ngược
      * lại: cột nào cũng sai nội dung, và tiêu đề căn phải nằm trên nội dung
@@ -5272,33 +5269,39 @@ async function liveMark(model, on){
 let _guideSnips = {};
 function originOf(u){ try { return new URL(u).origin; } catch(e){ return String(u||'').replace(/\/+$/, ''); } }
 function hostnameOf(u){ try { return new URL(u).hostname; } catch(e){ return ''; } }
-function apiAddressRow(p, apiPort, s){
+/* Đường dẫn trang người dùng đang phục vụ. Trang nằm ở gốc thì máy chủ báo rỗng. */
+const duongTrang = p => p.running ? (p.path || '/') : '/user';
+function apiAddressRow(p, apiPort, apiAddr, s){
   const mode = p.tunnel_mode || 'off';
   let url = '', note = '';
   if (!apiPort) note = 'Chưa đọc được cổng API vì chưa tìm thấy config.yaml của CPA (tab Đường dẫn).';
-  else if (mode === 'named' && s.portal_public_url){ url = originOf(s.portal_public_url)+'/v1'; note = 'Đúng khi tên miền chia đường như mẫu bên dưới: '+(p.path||'/user')+' về trang người dùng, mọi đường khác về CPA.'; }
+  else if (mode === 'named' && duongTrang(p) === '/') note = 'Trang người dùng nằm ở gốc (/) nên chiếm trọn tên miền này. API cần một tên miền riêng, hoặc đổi Đường dẫn sang /user.';
+  else if (mode === 'named' && s.portal_public_url){ url = originOf(s.portal_public_url)+'/v1'; note = 'Đúng khi tên miền chia đường như mẫu bên dưới: '+duongTrang(p)+' về trang người dùng, mọi đường khác về CPA.'; }
   else if (mode === 'quick') note = 'Đường hầm nhanh chỉ công bố trang người dùng, không công bố API. Khách cần một tên miền cho API, xem hướng dẫn bên dưới.';
-  else { url = 'http://<IP máy chủ>:'+apiPort+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
+  else { url = 'http://'+(/^(127\.|localhost:|\[::1\])/i.test(apiAddr||'127.') ? '<IP máy chủ>:'+apiPort : apiAddr)+'/v1'; note = 'Chỉ dùng được trong mạng nội bộ.'; }
   return sectionHead('Địa chỉ API cho khách', '', '', '', 'ok', true)
     + '<div class="pubbox"><span class="url">'+esc(url||'-')+'</span>'+(url && !url.includes('<') ? btn('Copy', 'sm', 'copy', 'copyText('+jsArg(url)+')') : '')+'</div>'
     + '<span class="help">'+esc(note)+' Đây là base URL khách điền vào client, kèm key do plugin cấp.</span>';
 }
-function portalGuide(p, apiPort, s){
+function portalGuide(p, apiPort, apiAddr, s){
   const domain = hostnameOf(s.portal_public_url) || 'api.example.com';
-  const port = apiPort || 8317;
+  const port = apiPort || 8317, api = apiAddr || '127.0.0.1:'+port;
   const portalPort = (String(p.addr||'').match(/:(\d+)$/) || [])[1] || '8788';
-  const path = p.path || '/user';
+  const path = duongTrang(p);
   const atRoot = path === '/';
   const re = '^' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(/|$)';
   const mode = p.tunnel_mode || 'off';
+  // Trang và đường quản trị của CPA không đi ra Internet: CPA thấy lượt qua proxy hay tunnel trên
+  // cùng máy là lượt gọi từ chính máy, nên allow-remote không chặn được.
+  const adminRe = '^/(management\\.html|v0/management|v8/management|v0/resource)(/|$)';
   // Đường Gemini Live: đúng đường của Google, kể cả dạng có tiền tố phiên bản.
   const liveRe = '^(/v1(alpha|beta))?/ws/google\\.ai\\.generativelanguage\\.';
   _guideSnips = {
     cfCmd: 'cloudflared tunnel login\ncloudflared tunnel create cpa\ncloudflared tunnel route dns cpa '+domain,
     cfSvc: 'sudo cloudflared service install\nsudo systemctl restart cloudflared',
-    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://127.0.0.1:'+port+'\n  - service: http_status:404',
-    caddy: domain+' {\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:'+port+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
-    nginx: 'server {\n    listen 80;\n    server_name '+domain+';\n    client_max_body_size 64m;\n\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://127.0.0.1:'+port+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
+    cfYml: 'tunnel: <MÃ TUNNEL>\ncredentials-file: /root/.cloudflared/<MÃ TUNNEL>.json\ningress:\n  - hostname: '+domain+'\n    path: '+adminRe+'\n    service: http_status:404\n  - hostname: '+domain+'\n    path: '+re+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/embeddings$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v[12]/rerank$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: ^/v1/systemone$\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    path: '+liveRe+'\n    service: http://127.0.0.1:'+portalPort+'\n  - hostname: '+domain+'\n    service: http://'+api+'\n  - service: http_status:404',
+    caddy: domain+' {\n\t@admin path /management.html /v0/management* /v8/management* /v0/resource*\n\thandle @admin {\n\t\trespond 404\n\t}\n\t@portal path '+path+' '+path+'/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*\n\thandle @portal {\n\t\treverse_proxy 127.0.0.1:'+portalPort+'\n\t}\n\thandle {\n\t\treverse_proxy '+api+' {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n}',
+    nginx: 'server {\n    listen 80;\n    server_name '+domain+';\n    client_max_body_size 64m;\n\n    location ~ '+adminRe+' { return 404; }\n    location '+path+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/embeddings {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ ^/v[12]/rerank$ {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location = /v1/systemone {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n    }\n    location ~ '+liveRe+' {\n        proxy_pass http://127.0.0.1:'+portalPort+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_read_timeout 3600s;\n    }\n    location / {\n        proxy_pass http://'+api+';\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-Ip $remote_addr;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection "upgrade";\n        proxy_buffering off;\n        proxy_read_timeout 3600s;\n    }\n}',
     nginxCmd: 'sudo nginx -t && sudo systemctl reload nginx\nsudo certbot --nginx -d '+domain,
     cfBin: 'curl -fL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared\nchmod +x /usr/local/bin/cloudflared\ncloudflared --version',
   };
@@ -5310,7 +5313,7 @@ function portalGuide(p, apiPort, s){
     + '<li>Ở tab Cài đặt, khai Tiêu đề mang IP thật là <b>'+header+'</b>, để danh sách IP của key và giới hạn đăng nhập thấy đúng IP của khách.</li>'
     + '</ol>';
   return sectionHead('Hướng dẫn công bố', '', 'Mẫu dựng theo máy này', '', 'ok', true)
-    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/rerank</span>, <span class="mono">/v2/rerank</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Embeddings, Rerank, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có bốn đường ấy; plugin tự phục vụ chúng.</p>'
+    + '<div class="card card-pad guide-intro"><p>Khách cần HAI địa chỉ: API của CPA ở cổng <span class="mono">'+(apiPort ? esc(String(apiPort)) : 'chưa đọc được')+'</span> để gọi model, và trang người dùng ở cổng <span class="mono">'+esc(portalPort)+'</span>, đường dẫn <span class="mono">'+esc(path)+'</span> để xem key, hạn mức và log. Cách gọn nhất là một tên miền chia theo đường dẫn: <span class="mono">'+esc(path)+'</span>, <span class="mono">/v1/embeddings</span>, <span class="mono">/v1/rerank</span>, <span class="mono">/v2/rerank</span>, <span class="mono">/v1/systemone</span> và đường Gemini Live <span class="mono">/ws/google.ai.generativelanguage…</span> về trang người dùng, mọi đường khác về CPA. Trang quản trị của CPA bị chặn ở mọi mẫu; mở nó từ xa bằng <span class="mono">ssh -L '+port+':'+api+' &lt;máy chủ&gt;</span> rồi vào <span class="mono">http://127.0.0.1:'+port+'/management.html</span>. Embeddings, Rerank, Decision và Gemini Live đi về cổng trang người dùng vì CPA không có bốn đường ấy; plugin tự phục vụ chúng.</p>'
     + (atRoot ? '<p class="note warn">Trang người dùng đang nằm ở gốc (/), nên không chia chung một tên miền với API được. Đổi Đường dẫn sang /user hoặc dùng một tên miền riêng cho trang người dùng.</p>' : '')
     + (apiPort ? '' : '<p class="note warn">Chưa đọc được cổng API của CPA nên mẫu dùng cổng 8317 mặc định. Điền đường dẫn config.yaml ở tab Đường dẫn để mẫu dùng số thật.</p>')
     + '</div>'
@@ -5362,24 +5365,24 @@ async function sysPortal(s){
   if (!r.listening) return '<div class="note warn">Cổng người dùng đang tắt: portal_listen trống trong cấu hình plugin của CPA. Bật lại rồi khởi động lại CPA thì user có chỗ xem hạn mức, log và mua gói.</div>';
   const mode = p.tunnel_mode || 'off';
   _ptMode = mode;
-  const src = mode === 'named' ? 'tên miền tuỳ chỉnh' : mode === 'quick' ? (p.tunnel_up ? 'Cloudflare Quick Tunnel' : 'tunnel chưa lên, tạm dùng cổng nội bộ') : 'cổng nội bộ';
+  const src = mode === 'named' ? 'tên miền tuỳ chỉnh' : mode === 'quick' ? (p.tunnel_url ? 'Cloudflare Quick Tunnel' : 'tunnel chưa lên, tạm dùng cổng nội bộ') : 'cổng nội bộ';
   /* Chọn một cách công bố chỉ đổi bản nháp; bấm Lưu mới gọi máy chủ. Bản
    * trước áp dụng ngay khi bấm, nên đổi qua đổi lại là tunnel bật tắt liên tục. */
   const opt = (v, title, desc, extra) => '<div class="opt'+(mode === v ? ' on' : '')+'" data-mode="'+v+'" onclick="ptPick(\''+v+'\')"><input type="radio" name="pt-mode"'+(mode === v ? ' checked' : '')+'><div><b>'+title+'</b><p>'+desc+'</p>'+(extra ? '<div style="margin-top:8px" onclick="event.stopPropagation()">'+extra+'</div>' : '')+'</div>'+(mode === v ? pill('đang dùng', 'ok', true) : '<span data-role="pt-new"></span>')+'</div>';
   const on = new Set(String(s.user_log_columns||'').split(',').map(x => x.trim()));
   return '<div style="max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px">'
     + sectionHead('Địa chỉ công khai', '', p.running ? 'Đang hoạt động' : 'Đang tắt', '', p.running ? 'ok' : 'bad', true)
-    + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_up) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
+    + '<div class="pubbox"><span class="url">'+esc(p.public_url||'-')+'</span>'+pill(src, mode === 'off' || (mode === 'quick' && !p.tunnel_url) ? 'warn' : 'info')+btn('Copy', 'sm', 'copy', 'copyText('+jsArg(p.public_url||'')+')')+btn('Mở', 'sm', 'open', 'window.open('+jsArg(p.public_url||'')+',\'_blank\')')+'</div>'
     + (p.tunnel_error ? '<div class="note bad">'+esc(p.tunnel_error)+'</div>' : '')
-    + apiAddressRow(p, r.api_port, s)
+    + apiAddressRow(p, r.api_port, r.api_addr, s)
     + sectionHead('Cách công bố', '', 'Chọn rồi bấm Lưu mới áp dụng', '', 'ok', true)
     + '<div class="card pubcard">'
     + opt('named', 'Tên miền tuỳ chỉnh', 'Tên miền của người vận hành, qua Cloudflare Tunnel có tên hoặc reverse proxy, trỏ về máy này. Địa chỉ cố định. Mẫu cấu hình ở phần hướng dẫn bên dưới.', inp('pt-url', s.portal_public_url||'', 'https://api.example.com'))
-    + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode === 'quick' ? (p.tunnel_up ? '<span class="mono" style="font-size:12px">'+esc(p.tunnel_url||'')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()') : '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')')) : '')
+    + opt('quick', 'Cloudflare Quick Tunnel', 'Plugin tự chạy cloudflared, không cần tài khoản hay DNS. Địa chỉ trycloudflare.com đổi mỗi lần bật lại và chỉ công bố trang người dùng, không công bố API. '+(p.cloudflared_path ? 'Máy này đã có cloudflared.' : '<b>Máy này chưa có cloudflared</b>: cài theo hướng dẫn bên dưới trước khi chọn.'), mode !== 'quick' ? '' : p.tunnel_up && !p.tunnel_url ? '<span class="muted" style="font-size:12px">cloudflared đang khởi động, bấm tải lại sau vài giây</span> '+btn('Tải lại', 'sm', 'refresh', 'navigate(\'system\')') : '<span class="'+(p.tunnel_url ? 'mono' : 'muted')+'" style="font-size:12px">'+esc(p.tunnel_url||'cloudflared đã dừng')+'</span> '+btn('Bật lại tunnel', 'sm', 'refresh', 'portalRestartTunnel()'))
     + opt('off', 'Cổng nội bộ', 'Chỉ truy cập được trong mạng nội bộ: <span class="mono">http://'+esc(p.addr||'')+esc(p.path||'')+'</span>.')
     + '<div class="pubcard-foot">'+ctl('Đường dẫn', inp('pt-path', s.portal_path))+ctl('Cổng portal_listen', '<div style="padding:8px 0" class="mono">'+esc(p.addr||'')+' <span class="muted">· Đặt trong cấu hình plugin của CPA</span></div>')+btn('Lưu cách công bố', 'primary', '', 'savePortal()')+'</div>'
     + '</div>'
-    + portalGuide(p, r.api_port, s)
+    + portalGuide(p, r.api_port, r.api_addr, s)
     + sectionHead('Cột log user được xem', '', 'Áp cho trang người dùng và Kiểm tra key', '', 'ok', true)
     + '<div class="card card-pad"><p class="sub" style="font-size:12.5px;margin-bottom:10px">Cùng bảng log với trang admin nhưng user chỉ thấy các cột được tick. Credential, IP và Lệch host không bao giờ rời máy chủ.</p>'
     + '<div class="colmenu-list" id="uc-list">'+LOG_COLS.filter(c => USER_COL_IDS.includes(c.id)).map(c => '<label class="'+(on.has(c.id)?'on':'')+'"><input type="checkbox" value="'+c.id+'"'+(on.has(c.id)?' checked':'')+' onchange="this.parentElement.classList.toggle(\'on\',this.checked)">'+c.title+'</label>').join('')+'</div>'
@@ -5521,7 +5524,7 @@ function doRestore(){
 const boolSetting = v => ['1','true','yes','on'].includes(String(v||'').toLowerCase());
 function sysSettings(s, cổng){
   /* Trạng thái bot hỏi thẳng cổng đang chạy, không suy từ bảng cài đặt: có
-   * token và tên bot chưa có nghĩa là bot đã nối. Đó đúng là cấu hình lúc Cậu
+   * token và tên bot chưa có nghĩa là bot đã nối. Đó đúng là cấu hình lúc người vận hành
    * báo lỗi 2026-10-04 - đủ mọi ô mà không gì nhận /start. */
   const p = (cổng && cổng.portal) || null;
   const tgNoi = !p ? '' : p.telegram_ready
@@ -5552,7 +5555,7 @@ function sysSettings(s, cổng){
     + (tgNoi ? '<div class="f12"><span class="help" style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">'+tgNoi+'</span></div>' : '')
     /* KHỐI CHỈ DẪN NÀY TRẢ LỜI MỘT CÂU HỎI THẬT.
      *
-     * Cậu đọc màn hình này và hỏi "Secret webhook nạp ví là cái gì, cài đặt ra
+     * Người vận hành đọc màn hình này và hỏi "Secret webhook nạp ví là cái gì, cài đặt ra
      * làm sao". Cái tên nói đúng kỹ thuật mà không nói việc, và trang không hề
      * cho biết địa chỉ phải gọi, đơn vị số tiền, hay để trống thì sao.
      *
@@ -5561,7 +5564,7 @@ function sysSettings(s, cổng){
     + '<div class="f4">'+ctl('Bí mật cho tuyến nạp ví', oBiMat('st-tgsecret', s.telegram_webhook_secret))
     + '<span class="help">Một chuỗi bí mật do mình tự nghĩ, dùng như mật khẩu cho MỘT tuyến: bot của mình gọi tuyến đó để cộng tiền vào ví. Chưa đặt thì tuyến tắt, không ảnh hưởng gì khác - nạp tay vẫn làm ở trang Người dùng. Đã đặt thì để trống ô này là giữ nguyên.</span>'
     + (s.telegram_webhook_secret ? '<div style="margin-top:8px">'+btn('Tắt tuyến', 'sm danger', '', 'tatTuyenNapVi()')+'</div>' : '')+'</div>'
-    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+s.portal_path)+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
+    + '<div class="f8"><span class="help">Bot gọi <code>POST '+esc((s.portal_public_url||'')+String(s.portal_path||'').replace(/\/+$/, ''))+'/webhook/recharge</code>, kèm header <code>X-Webhook-Secret</code> là chuỗi trên, thân JSON gồm <code>user_id</code> hoặc <code>telegram_id</code>, <code>amount</code>, <code>tx_id</code>. <b>amount tính bằng micro-credit: 1 đô là 1.000.000.</b> <code>tx_id</code> là mã giao dịch của mình, gửi lại cùng mã thì hệ trả 200 mà KHÔNG cộng tiền lần hai. Nạp qua tuyến này có trả thưởng giới thiệu, y như nạp tay.</span></div>'
     + '</div></div>'
     + '<div style="display:flex;justify-content:flex-end">'+btn('Lưu cài đặt', 'primary', '', 'saveSettings()')+'</div></div>';
 }

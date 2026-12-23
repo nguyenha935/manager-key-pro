@@ -482,7 +482,7 @@ function canhTabDangChon(){
    Mã Telegram chưa gắn với ai thì đăng nhập chính là đăng ký, nên trang Đăng
    nhập và trang Đăng ký dùng CÙNG một khối. Bản trước có thêm Telegram Login
    Widget: trang Đăng ký chỉ có widget, trang Đăng nhập có cả hai, và widget đòi
-   số điện thoại cùng mã xác nhận ngay trên trình duyệt. Cậu chốt 2026-10-04 bỏ
+   số điện thoại cùng mã xác nhận ngay trên trình duyệt. Người vận hành chốt 2026-10-04 bỏ
    hẳn widget. */
 let _tgPoll = null;
 
@@ -652,7 +652,7 @@ function renderCheck(){
 /* ==== Khối Hạn mức đã dùng ====
  *
  * CÙNG dữ liệu, CÙNG hàm Go với trang quản trị (internal/usage). Khác đúng hai
- * chỗ, theo đúng điều Cậu chốt: không có bảng "Nhà cung cấp - 5 phút gần nhất"
+ * chỗ, theo đúng điều người vận hành chốt: không có bảng "Nhà cung cấp - 5 phút gần nhất"
  * (số của hạ tầng), và không có dải chọn nhóm (chỉ model).
  *
  * dung.range và dung.metric là trạng thái ĐANG XEM, đọc từ chính câu trả lời
@@ -815,7 +815,7 @@ function theDangKy(){
   try { ref = decodeURIComponent(new URLSearchParams(location.search).get('ref') || (document.cookie.match(/(?:^|; )mkp_ref=([^;]*)/) || [])[1] || ''); } catch(e){}
   /* TRANG CHỈ NHẬN NGƯỜI CÓ MÃ GIỚI THIỆU: ô mã lên ĐẦU và ghi là bắt buộc,
    * còn cả hai nút đăng ký khoá tới khi ô có chữ. Bản trước để ô ở cuối với
-   * chữ "(nếu có)", và nút Telegram đăng ký được mà không cần mã (Cậu báo
+   * chữ "(nếu có)", và nút Telegram đăng ký được mà không cần mã (người vận hành báo
    * 2026-10-06). Mã đúng hay sai do máy chủ nói ở lần bấm, ở cả hai đường. */
   const batBuoc = !!CFG.require_invite, khoa = batBuoc && !ref.trim();
   const oMa = ctl(batBuoc ? 'Mã giới thiệu' : 'Mã giới thiệu (nếu có)',
@@ -927,7 +927,7 @@ function keyCard(k){
     + '<div class="gh">'+gh.join('')+'</div></div>';
 }
 /* Câu hỏi của khối Hạn mức đã dùng trên trang Key. Trang chủ KHÔNG dùng khối
- * này: Cậu chốt 2026-10-03 trang chủ giữ hai biểu đồ cũ từ /me/stats. */
+ * này: người vận hành chốt 2026-10-03 trang chủ giữ hai biểu đồ cũ từ /me/stats. */
 const dungQuery = keyID => '/me/usage?range='+encodeURIComponent(dungKhoang)+'&metric='+encodeURIComponent(dungDaiLuong)+'&key_id='+encodeURIComponent(keyID)+'&'+muiGio();
 function napLaiKhoiDung(hostID, keyID){
   dungNguon = async () => {
@@ -977,7 +977,7 @@ async function taiKey(){
 }
 function loadMoreKeys(){ soKeyTai += 50; route(); }
 async function renderHome(){
-  /* Trang chủ GIỮ hai biểu đồ cũ từ /me/stats (Cậu chốt 2026-10-03). Khối
+  /* Trang chủ GIỮ hai biểu đồ cũ từ /me/stats (người vận hành chốt 2026-10-03). Khối
    * Hạn mức đã dùng chỉ có ở trang kiểm tra key và trang Key chi tiết. */
   const [stats, logs] = await Promise.all([get('/me/stats?range='+statRange+'&'+muiGio()), get('/me/logs?'+homeLogQuery()), taiKey()]);
   _allowed = logs.columns || [];

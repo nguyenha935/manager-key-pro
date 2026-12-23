@@ -41,7 +41,7 @@ type HoldInput struct {
 	// gọi ở tầng trên trả lời, money vẫn là nơi DUY NHẤT ghi sổ.
 	//
 	// Nhóm bị cổng từ chối được BỎ QUA y như nhóm đã cạn, nên chuỗi gói vẫn
-	// chạy tiếp sang nhóm kế. Đó là hành vi Cậu chốt: không qua được gói này
+	// chạy tiếp sang nhóm kế. Đó là hành vi người vận hành chốt: không qua được gói này
 	// thì thử gói tiếp theo, hết gói mới từ chối.
 	GroupAllowed func(groupID string) bool
 }
@@ -82,7 +82,7 @@ func PlaceHold(tx *sql.Tx, l Ledger, in HoldInput) (Hold, error) {
 		return out, fmt.Errorf("đọc nhóm gói của key %s: %w", in.KeyID, err)
 	}
 
-	// CÒN HẠN MỨC THÌ CHO CHẠY (Cậu chốt 26/11/2026).
+	// CÒN HẠN MỨC THÌ CHO CHẠY (người vận hành chốt 26/11/2026).
 	//
 	// Nhóm đầu tiên còn chỗ ở MỌI dòng nhận lượt, và không dòng nào bị trừ trước.
 	// Groups đã lọc qua EligibleChain, tức chỉ trả nhóm mà mọi dòng còn

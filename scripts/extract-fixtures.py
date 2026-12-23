@@ -22,10 +22,11 @@ DB = sys.argv[1] if len(sys.argv) > 1 else "/root/cliproxyapi/mkp.db"
 OUT = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else "internal/tokens/testdata/frames")
 PER_GROUP = 12
 
-# Trường mang nội dung người dùng. Mọi trường khác (kể cả tên tool, mã lỗi,
+# Trường mang nội dung người dùng, và "id" vì nhà cung cấp tra được mã ấy ra tài khoản
+# đã gọi. Mọi trường khác (kể cả tên tool, mã lỗi,
 # tên model) giữ nguyên vì chúng là hình dạng giao thức, không phải nội dung.
 CONTENT_KEYS = {"text", "thinking", "content", "reasoning_content", "partial_json",
-                "arguments", "input", "message", "signature", "data"}
+                "arguments", "input", "message", "signature", "data", "id"}
 
 
 # Trường mang một đối tượng do công cụ của người dùng đặt khuôn: không biết trước

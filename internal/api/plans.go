@@ -597,7 +597,7 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if errCreds != nil {
 		return nil, errCreds
 	}
-	// CHỈ ĐỔI PHẦN TRƯNG BÀY thì sửa tại chỗ (Cậu chốt 2026-10-05): bắt tạo
+	// CHỈ ĐỔI PHẦN TRƯNG BÀY thì sửa tại chỗ (người vận hành chốt 2026-10-05): bắt tạo
 	// gói mới chỉ để bật tắt hiển thị là vô lý. Máy chủ tự so để quyết, nên
 	// màn hình đoán sai cũng không sinh được gói thừa; câu trả lời nói rõ đã
 	// làm cách nào.
@@ -626,7 +626,7 @@ func packagesUpdate(a *App, c *Ctx) (any, error) {
 	if errSrc := a.canhNguồnCònSống(nguồnCủa(in.AllowedRefs, in.Windows)); errSrc != nil {
 		return nil, errSrc
 	}
-	// ĐỔI NỘI DUNG LÀ TẠO GÓI MỚI, và đó là cơ chế Cậu chốt, không phải một
+	// ĐỔI NỘI DUNG LÀ TẠO GÓI MỚI, và đó là cơ chế người vận hành chốt, không phải một
 	// cách cài đặt.
 	//
 	// Lý do nó đơn giản hoá cả thiết kế: nội dung gói trở thành BẤT BIẾN, nên

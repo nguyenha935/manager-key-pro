@@ -429,7 +429,7 @@ func TestReferralConfigUsesSharedKeys(t *testing.T) {
 // hạn dùng của gói được chỉ đích danh, và nạp vào ĐÚNG dòng hạn mức mà cổng chặn
 // đọc — chứ không phải vào một cột không ai đọc, như bản trước.
 //
-// Hạn key và hạn gói là HAI con số (Cậu chốt 2026-10-05): bản trước đặt hạn gói
+// Hạn key và hạn gói là HAI con số (người vận hành chốt 2026-10-05): bản trước đặt hạn gói
 // trọn đời bằng đúng hạn key, và test này từng ghim đúng điều đó. Nay hai con
 // số được dời bằng hai số ngày khác nhau để thấy chúng không dính nhau.
 func TestKeysRenewMovesRealQuota(t *testing.T) {

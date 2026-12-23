@@ -23,7 +23,7 @@ func TestLuongChotNgayTaiKhungKetThuc(t *testing.T) {
 	h.admit("r1", true, `{"messages":[{"role":"user","content":"xin chào"}]}`)
 	h.picked("r1", "claude:oauth:abc")
 	h.chunk("r1", 0, frameStart(1000, 0))
-	h.chunk("r1", 1, frameText("chào Cậu"))
+	h.chunk("r1", 1, frameText("chào bạn"))
 	h.chunk("r1", 2, frameDelta(200))
 	h.chunk("r1", 3, frameStop)
 
@@ -197,7 +197,7 @@ func TestLuotDemTokenKhongGiuChoKhongTinhTien(t *testing.T) {
 	}
 	h.khôngTínhTiền("r6")
 
-	// Máy chủ trả lời đúng hình dạng thật của request e540088e.
+	// Máy chủ trả lời đúng hình dạng thật của một request thật.
 	h.body("r6", 200, `{"input_tokens":8538}`)
 	h.complete("r6", "succeeded", 200, "")
 
@@ -320,7 +320,7 @@ func TestModelChuaCoGiaThiPhucVuMienPhi(t *testing.T) {
 
 	h.picked("r10", "claude:oauth:abc")
 	h.chunk("r10", 0, frameStart(1000, 0))
-	h.chunk("r10", 1, frameText("chào Cậu"))
+	h.chunk("r10", 1, frameText("chào bạn"))
 	h.chunk("r10", 2, frameDelta(200))
 	h.chunk("r10", 3, frameStop)
 

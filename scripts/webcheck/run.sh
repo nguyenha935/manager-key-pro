@@ -89,11 +89,9 @@ fi
 echo "   sạch (phần đệm chỉ vẽ ở shared.js)"
 
 say "không kịch bản nào gọi CLI sqlite3"
-# CLI sqlite3 KHÔNG còn trên máy phục vụ: apt-get autoremove --purge dọn nó
-# theo cùng đợt xoá CloudPanel ngày 2026-09-19. Luật là hạn chế thêm thành phần,
-# chỉ cài khi bất khả kháng, và ở đây không bất khả kháng: module sqlite3 của
-# python3 đã nằm trong bản python của hệ, nên mọi câu hỏi dữ liệu đi qua
-# scripts/sqlq. Đó cũng là chỗ DUY NHẤT được nhắc cái tên ấy.
+# Kịch bản phải chạy được trên máy không có CLI sqlite3: module sqlite3 đã nằm
+# sẵn trong python3 của hệ, nên mọi câu hỏi dữ liệu đi qua scripts/sqlq. Đó cũng
+# là chỗ DUY NHẤT được nhắc cái tên ấy.
 #
 # Gate này canh một điều thực tế, không phải một chính sách: hai kịch bản gate
 # phải chạy được trên máy đang phục vụ. Nếu sau này CLI ấy được cài lại có chủ

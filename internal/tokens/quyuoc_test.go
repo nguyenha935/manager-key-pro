@@ -19,7 +19,7 @@ func dựngRaw(u Usage) Raw {
 }
 
 // TestKhungDaDichDiTheoDinhDangTrinhKhach dựng lại NGUYÊN VĂN hai khung usage
-// mà trình khách claude nhận ở request 5b8c9780 (hy4 qua relaygate), log gốc
+// mà trình khách claude nhận ở một request thật (hy4 qua relaygate), log gốc
 // ngày 2026-09-24.
 //
 // Upstream khai prompt_tokens 647.475 gồm 647.360 đệm, total 647.875. CPA đã
@@ -28,7 +28,7 @@ func dựngRaw(u Usage) Raw {
 func TestKhungDaDichDiTheoDinhDangTrinhKhach(t *testing.T) {
 	var u Usage
 	for _, k := range []string{
-		`{"type":"message_start","message":{"id":"gen-1790232581-mGJRZ9fziKxUVFDTGqh8","type":"message","role":"assistant","model":"hy4","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":681411,"output_tokens":0}}}`,
+		`{"type":"message_start","message":{"id":"gen-0000000000-AAAAAAAAAAAAAAAAAAAA","type":"message","role":"assistant","model":"hy4","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":681411,"output_tokens":0}}}`,
 		`{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":115,"output_tokens":400,"cache_read_input_tokens":647360}}`,
 	} {
 		u.Merge(k)
@@ -59,7 +59,7 @@ func TestKhungDaDichDiTheoDinhDangTrinhKhach(t *testing.T) {
 }
 
 // TestHaiBieuDienMotHinhDang: cùng một lượt đọc qua hai biểu diễn phải ra cùng
-// một hình dạng. Nguyên văn từ log gốc của request 1aa1ca75, deepseek qua
+// một hình dạng. Nguyên văn từ log gốc của một request thật, deepseek qua
 // relaygate, trình khách claude.
 //
 // Đây là lượt sổ từng ghi phần tươi 67.715 thay vì 99.971, vì nó áp quy ước tập
@@ -67,7 +67,7 @@ func TestKhungDaDichDiTheoDinhDangTrinhKhach(t *testing.T) {
 func TestHaiBieuDienMotHinhDang(t *testing.T) {
 	var dịch Usage
 	for _, k := range []string{
-		`{"type":"message_start","message":{"id":"cmb-94904f1ab82e11f198d7462007c1b163","type":"message","role":"assistant","model":"hy4","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":158148,"output_tokens":0}}}`,
+		`{"type":"message_start","message":{"id":"cmb-00000000000000000000000000000000","type":"message","role":"assistant","model":"hy4","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":158148,"output_tokens":0}}}`,
 		`{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":99971,"output_tokens":219,"cache_read_input_tokens":32256}}`,
 	} {
 		dịch.Merge(k)
@@ -142,7 +142,7 @@ func TestQuyUocGocCuaDinhDang(t *testing.T) {
 
 // TestAntigravityVaoOpenAITachSuyLuan dựng khung đúng như hàm
 // setOpenAIUsageMetadata của translator antigravity vào OpenAI Chat phát ra,
-// với số của dòng chốt f1bd1768, khớp từng số với bản ghi thô của
+// với số của một dòng chốt thật, khớp từng số với bản ghi thô của
 // AntigravityExecutor: vào 17.831, ra 16, suy luận 269, tổng 18.116.
 //
 // Cố ý BỎ total: không có tổng thì không có trọng tài nào đứng sau, và đọc bộ

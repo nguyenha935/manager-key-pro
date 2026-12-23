@@ -86,7 +86,7 @@ func TestKhongTronHaiBacTrongMotHangGia(t *testing.T) {
 	}
 }
 
-// TestTrongCungBacLayMucCaoNhat canh quyết định của Cậu: ba danh mục công khai
+// TestTrongCungBacLayMucCaoNhat canh quyết định của người vận hành: ba danh mục công khai
 // là các mức giá khác nhau của cùng một nhà cung cấp, cả ba đều đúng, và hệ
 // lấy mức cao.
 //
@@ -126,7 +126,7 @@ func TestChiCoRouterThiVanDungGiaCuaRouter(t *testing.T) {
 // deepseek-v4.1-flash. litellm và openrouter khai 0,035 vào, 0,29 ra, 0,001 đọc
 // cache; models.dev khai 0,15, 0,6 và 0,015. Luật loại ngoại lai từng coi
 // models.dev (cao hơn 4,3 lần) là nguồn sai đơn vị, nên giá đọc cache rơi 15
-// lần và nguồn thắng đổi theo từng lượt đồng bộ. Cậu chốt: giữa các danh mục
+// lần và nguồn thắng đổi theo từng lượt đồng bộ. Người vận hành chốt: giữa các danh mục
 // công khai mỗi ô lấy mức cao nhất, không loại nguồn nào.
 func TestDanhMucCongKhaiKhongBiLoaiLaNgoaiLai(t *testing.T) {
 	db := newDB(t)

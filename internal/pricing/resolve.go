@@ -540,7 +540,7 @@ func baseRow(db reader, name string) (Resolved, bool) {
 	// mục công khai là sai: ngày 2026-09-27 litellm và openrouter khai
 	// deepseek-v4.1-flash 0,035 vào và 0,001 đọc cache, models.dev khai 0,15 và
 	// 0,015; models.dev bị loại như một nguồn sai đơn vị, giá đọc cache rơi 15
-	// lần, và nguồn thắng đổi theo từng lượt đồng bộ. Cậu chốt: giữa các danh
+	// lần, và nguồn thắng đổi theo từng lượt đồng bộ. Người vận hành chốt: giữa các danh
 	// mục công khai mỗi ô lấy mức cao nhất, không loại nguồn nào.
 	//
 	// Loại theo ô cho ra một bộ giá trộn nhiều nguồn: một nguồn khai gấp mười

@@ -6,7 +6,7 @@ package portal
 // token" chuyển lệnh /start về tuyến /webhook/telegram-login. Không có con bot
 // nào làm việc ấy: đo 2026-10-04, không tệp nào ngoài kho nhắc tới tuyến đó,
 // 0 trong 7 tài khoản gắn được Telegram, và lệnh /start người vận hành gửi
-// không tới đâu. Cậu chốt cùng ngày: plugin giữ con bot này độc quyền.
+// không tới đâu. Người vận hành chốt cùng ngày: plugin giữ con bot này độc quyền.
 //
 // Webhook thay vì getUpdates: tin tới ngay khi người dùng bấm Start, không có
 // vòng hỏi chạy suốt đời plugin, và đường dẫn của trang vốn đã ra internet qua
@@ -75,6 +75,9 @@ var (
 
 // trạngTháiBot là kết quả lần soát gần nhất.
 type trạngTháiBot struct {
+	// lượt cho mỗi lúc một lượt soát: nhiều nơi cùng gọi SoátBot, và lượt của địa chỉ cũ
+	// về sau cùng sẽ đặt webhook ngược về địa chỉ ấy.
+	lượt    sync.Mutex
 	mu      sync.Mutex
 	sẵnSàng bool
 	lỗi     string
@@ -171,6 +174,8 @@ func (s *Server) SoátBot() {
 	if s == nil || s.chếĐộBot != BotThật {
 		return
 	}
+	s.bot.lượt.Lock()
+	defer s.bot.lượt.Unlock()
 	ok, lỗi, webhook := s.soátBotMộtLần()
 	s.bot.mu.Lock()
 	đổi := ok != s.bot.sẵnSàng || lỗi != s.bot.lỗi

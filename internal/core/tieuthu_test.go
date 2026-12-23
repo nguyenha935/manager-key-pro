@@ -97,7 +97,7 @@ func TestUpstreamTuChoiVanHoanNguyen(t *testing.T) {
 
 // TestKhoiDongLaiKhongThuChieuVao: tiến trình chết khi request đang chạy, dù
 // lượt gọi máy chủ đã báo nằm trong cơ sở dữ liệu. Request bị cắt vì tiến trình
-// dừng là lỗi hệ thống nên không thu gì (Cậu chốt ngày 2026-09-25). Phép kiểm
+// dừng là lỗi hệ thống nên không thu gì (người vận hành chốt ngày 2026-09-25). Phép kiểm
 // này trước đây đòi điều ngược lại: thu 3.000 token vào của lượt ấy.
 func TestKhoiDongLaiKhongThuChieuVao(t *testing.T) {
 	h := newHarness(t)

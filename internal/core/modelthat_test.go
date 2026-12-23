@@ -94,7 +94,7 @@ func (h *harness) gửi(b bảnGhi) {
 func (h *harness) phụcVụ(requestID string, cacheRead int64) {
 	h.t.Helper()
 	h.chunk(requestID, 0, frameStart(1000, cacheRead))
-	h.chunk(requestID, 1, frameText("chào Cậu"))
+	h.chunk(requestID, 1, frameText("chào bạn"))
 	h.chunk(requestID, 2, frameDelta(200))
 	h.chunk(requestID, 3, frameStop)
 }

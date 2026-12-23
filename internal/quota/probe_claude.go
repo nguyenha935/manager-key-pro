@@ -9,13 +9,12 @@ import (
 
 // claudeProbe hỏi hạn mức của một credential Claude OAuth.
 //
-// CHƯA KIỂM CHỨNG TRÊN CREDENTIAL THẬT. Máy này không có credential Claude
-// OAuth nào: mười sáu hàng mang tên nhà cung cấp "claude" đều là api-key trỏ
-// vào reseller, khai trong config.yaml, và máy chủ không liệt kê chúng nên
-// không lấy được tệp xác thực. Đường gọi và tên trường dưới đây chép từ
+// CHƯA KIỂM CHỨNG TRÊN CREDENTIAL CLAUDE OAUTH THẬT. Credential claude khai bằng
+// api-key trong config.yaml thì máy chủ không liệt kê, nên không lấy được tệp
+// xác thực. Đường gọi và tên trường dưới đây chép từ
 // OmniRoute (open-sse/services/usage/claude.ts), nơi chúng đã đo trên
 // credential thật của họ. PHẢI gọi thật một lần rồi mới tin, đúng cách ba probe
-// kia đã làm: cả ba đều có chỗ khác với điều em đoán, và chỗ ấy chỉ lộ ra khi
+// kia đã làm: cả ba đều có chỗ khác với điều dự đoán, và chỗ ấy chỉ lộ ra khi
 // gọi thật.
 //
 // UTILIZATION LÀ PHẦN TRĂM ĐÃ DÙNG, không phải phần trăm còn lại, và đây là cái
@@ -28,8 +27,8 @@ type claudeProbe struct{}
 func init() { Register("claude", "", claudeProbe{}) }
 
 // NeedsOAuth: Đường /api/oauth/usage đòi access token OAuth. Đây là probe mà số đo
-// buộc phải khai điều này: cả 17 hàng claude trên máy này là api-key, nên
-// không hàng nào dò được, và màn hình phải nói thế.
+// buộc phải khai điều này: hàng claude khai bằng api-key thì không dò được, và
+// màn hình phải nói thế.
 func (claudeProbe) NeedsOAuth() bool { return true }
 
 func (claudeProbe) Kind() string { return "probe:claude" }

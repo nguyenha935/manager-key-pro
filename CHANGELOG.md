@@ -1,6 +1,6 @@
 # Nhật ký thay đổi
 
-## Chưa phát hành
+## 1.4.0
 
 ### Thêm
 
@@ -22,8 +22,7 @@
   khoá, câu trả lời của nhà cung cấp. Trước đây trang chỉ báo "Đã sửa nguồn".
   Đường mới: `POST /<embeddings|rerank|live|systemone>/sources/check`
   (`{"id": ...}`). Nhà không có đường liệt kê (Voyage trả 404) ghi là "không
-  kiểm được". Đo bằng khoá thật 2026-12-08: Cloudflare 19/19 khoá được nhận
-  (4,6 giây), Cohere 39/42 (3 khoá Cohere trả 401 "Incorrect API key").
+  kiểm được".
 
 ### Đã bỏ
 
@@ -198,6 +197,19 @@
   đọc log của tiến trình khác hỏng trong chốc lát.
 - **`scripts/verify-prod` xanh với gói có nhiều dòng token**, và báo đỏ khi một lượt đã phục vụ mà
   gói không bị trừ đủ.
+- **Đường hầm nhanh không giữ CPA lúc khởi động.** Trước đây CPA chờ `cloudflared` tới 25 giây rồi mới
+  mở cổng API, và địa chỉ tới sau đó bị bỏ. Nay API mở ngay, địa chỉ có lúc nào thì hiện lúc ấy. Đổi
+  cách công bố thì webhook của bot Telegram trỏ lại ngay, không đợi lượt soát sau năm phút.
+  `cloudflared` chết thì trang nói đã dừng và có nút bật lại, thay vì báo "đang khởi động" mãi.
+- **CPA chỉ nghe ở một địa chỉ riêng (`server.host`) vẫn đọc được danh sách model**, và mẫu cấu hình trên
+  trang quản trị điền đúng địa chỉ ấy. Trang người dùng nằm ở gốc (`/`) thì hướng dẫn nói đúng như vậy.
+- **Mẫu công bố chặn trang quản trị của CPA** (`/management.html`, `/v0/management`, `/v8/management`,
+  `/v0/resource`) ở cả Cloudflare Tunnel, Caddy và nginx. CPA thấy lượt qua proxy cùng máy là lượt từ
+  chính máy, nên `allow-remote: false` không chặn được người ngoài. Đã dựng theo mẫu cũ thì thêm khối
+  đầu tiên của mẫu mới.
+- **Hướng dẫn cài viết theo khuôn cấu hình của CPA 8**, có cách đặt khoá mã hoá cho systemd và Docker,
+  chỗ tải gói và dòng khai kho plugin. Khoá mã hoá khai bằng `env:` mà biến rỗng thì lỗi gọi đúng tên
+  biến.
 - **Hướng dẫn công bố nói riêng cho CPA chạy trong Docker**: giữ `portal_listen: ":8788"` và chặn
   từ ngoài bằng `-p 127.0.0.1:8788:8788`.
 - **Công tắc của khoá đầu trong một nguồn nhiều khoá chỉ tắt khoá ấy.** Trước đây nó tắt cả
@@ -367,7 +379,7 @@
   Ô lọc chỉ so `model_resolved`, nên gõ một bí danh (ví dụ `deepseek`, trỏ tới
   `deepseek-flash` và `deepseek-v4.1-flash-free`) chỉ ra các lượt chưa model nào
   phục vụ xong, tức toàn lượt hỏng: đo 2026-12-17 trên bản thật, 407 dòng khớp
-  `model_resolved = deepseek` (401 hỏng) trong khi 13.747 lượt gọi bằng bí danh
+  `model_resolved = deepseek` (401 hỏng) trong khi các lượt gọi bằng bí danh
   ấy. Giờ ô lọc khớp `model_requested` hoặc `model_resolved`, như bộ lọc của
   trang báo cáo.
 - **Tên nhà cung cấp không còn mượn nhãn của một credential.** Nhà cung cấp
@@ -517,13 +529,13 @@
 
 ## 1.3.0
 
-Từ 1.2.0: 12 PR (#60–#71). Lược đồ dữ liệu 18 → 22, tự nâng bậc lúc khởi động.
+Từ 1.2.0: 12 PR. Lược đồ dữ liệu 18 → 22, tự nâng bậc lúc khởi động.
 Nâng bậc là một chiều: lùi về 1.2.0 thì phải phục hồi cả tệp dữ liệu đã sao lưu
 trước khi nâng.
 
 ### Tính năng mới
 
-- **Rerank** (#69, #70, #71): MKP tự phục vụ `POST /v1/rerank` và
+- **Rerank**: MKP tự phục vụ `POST /v1/rerank` và
   `POST /v2/rerank` trên cổng người dùng, bằng nguồn riêng của MKP hoặc mượn
   khoá từ credential của CPA (`openai-compatibility:<tên>`, `claude` khai
   `BaseURL`) và các nguồn API bổ sung khác.
@@ -537,7 +549,7 @@ trước khi nâng.
   - Thêm tab thứ tư "Rerank" ở trang API bổ sung, hỗ trợ xoay khoá mã hoá trong
     `mkpctl rotate-encryption-key` và bổ sung 4 bất biến vào `verify-prod` (tổng
     36 bất biến). Lược đồ 21 → 22.
-- **Danh sách model của key chỉ gồm model chạy được** (#66): `/v1/models` (và
+- **Danh sách model của key chỉ gồm model chạy được**: `/v1/models` (và
   dạng gemini, Codex) giờ lọc cho MỌI key, không chỉ key khai danh sách model.
   Model hiện khi key được phép gọi nó, có đường trả tiền (một gói trên key phục
   vụ được nó, hoặc key bật trừ ví), và trên đường ấy còn credential phục vụ
@@ -547,22 +559,22 @@ trước khi nâng.
   cooldown hay vừa lỗi 503. Model mà mọi credential đã bị gỡ hay bị tắt thì ẩn;
   model chưa có bằng chứng nguồn nào thì giữ. Key không gói và không trừ ví, hay
   key hết hạn, thì không còn model nào.
-- **Bản đồ nguồn của model** (#66, bảng mới `model_sources`): máy chủ không cho
+- **Bản đồ nguồn của model** (bảng mới `model_sources`): máy chủ không cho
   plugin biết model chạy trên credential nào (`/v1/models` chỉ ghi một nhà cung
   cấp mỗi model), nên MKP gom từ tập ứng viên của mỗi lượt chọn credential và từ
   sổ request (cả bí danh lẫn tên đã giải), xả mỗi phút; lượt đầu sau khởi động
   đọc lại 30 ngày sổ.
-- **Giới hạn riêng cho key khi gắn gói có sẵn** (#65): ô "Gắn thêm gói" (và hộp
+- **Giới hạn riêng cho key khi gắn gói có sẵn**: ô "Gắn thêm gói" (và hộp
   tạo key) chọn gói có sẵn thì hiện khối "Giới hạn riêng cho key này": các dòng
   hạn mức theo model và theo nguồn thêm vào CHÍNH gói đó trên key, chạy theo
   phép VÀ với dòng của gói (vd gói 100M token, riêng opus tối đa 20M). Gói trong
   danh mục không đổi. Gói đã gắn có nút "Thêm giới hạn" trên thẻ gói (API mới
   `POST /keys/packages/lines`). Dòng riêng trùng dòng của gói, sai kiểu chu kỳ,
   hay trỏ nguồn không có thì bị từ chối 400.
-- **Model và nguồn của dòng hạn mức chọn từ danh sách** (#65): cột "Model áp
+- **Model và nguồn của dòng hạn mức chọn từ danh sách**: cột "Model áp
   dụng" mở bộ chọn model CPA đang phục vụ (thêm được mẫu `claude-*`), cột "Nguồn
   áp dụng" mở cây nhà cung cấp / credential và chọn được nhiều mục; thôi gõ tay.
-- **Phạm vi nguồn, nguồn được dùng, trần trên nguồn** (#64): nguồn là cả một nhà
+- **Phạm vi nguồn, nguồn được dùng, trần trên nguồn**: nguồn là cả một nhà
   cung cấp hoặc đúng một credential.
   - Mỗi dòng hạn mức có cột "Nguồn áp dụng": dòng chỉ tính khi lượt chạy trên
     nguồn đó, nên khai được "100$ tổng, trong đó 20$ trên tài khoản dùng chung".
@@ -576,7 +588,7 @@ trước khi nâng.
   - Gán credential cho key và gán credential cho gói (kèm trần riêng mỗi người
     mua / chung cả đợt bán) GIỮ NGUYÊN và chạy cùng các phép trên: lượt của gói
     chỉ đi trên giao của credential đã gán và nguồn được dùng. Lược đồ 19 → 20.
-- **Phạm vi model cho dòng hạn mức và thi hành RPM của gói** (#63):
+- **Phạm vi model cho dòng hạn mức và thi hành RPM của gói**:
   - Mỗi dòng hạn mức (của gói trong danh mục hoặc gói admin tự đặt trên key) có
     cột "Model áp dụng". Trống là mọi model; ghi tên hoặc mẫu (`claude-opus-*`)
     thì dòng chỉ tính cho các model đó, nên khai được "100M token tổng, trong đó
@@ -586,13 +598,13 @@ trước khi nâng.
   - RPM của gói được thi hành: trước đây chỉ ghi lúc bán mà không gate nào đọc.
     Giờ mỗi gói trên key đếm số lượt mỗi phút riêng; hết lượt thì rơi xuống gói
     kế, không còn gói nào thì 429 `rate_limited`.
-- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua** (#61): gắn thêm
+- **Gắn gói có sẵn từ trang quản trị giống hệt khi user mua**: gắn thêm
   vào key và tạo key kèm gói giờ chỉ gửi mã gói; máy chủ dựng các dòng hạn mức,
   danh sách model, rpm và hạn dùng từ chính gói trong danh mục, bằng đúng hàm
   của đường mua (`plans.FromPackage`). Bản trước trang quản trị tự chép các dòng
   trong trình duyệt và API không nhận model hay rpm, nên gói admin gắn vào mất
   cả hai. Gói chưa khai dòng hạn mức nào thì không gắn được (400).
-- **Bảng model kiểu CPA** (#60): form nguồn Decision và nguồn Embedding nhập
+- **Bảng model kiểu CPA**: form nguồn Decision và nguồn Embedding nhập
   model bằng bảng, mỗi hàng một tên gửi nhà cung cấp và một bí danh tùy chọn
   (tên khách gọi), có nút thêm và bỏ hàng, thay cho ô chữ với cú pháp
   `tên = bí danh`. Hai nguồn Decision đặt cùng một bí danh thì khách gọi tên ấy
@@ -602,7 +614,7 @@ trước khi nâng.
 
 ### Tính tiền và đếm token
 
-- **Còn hạn mức thì cho chạy** (#62): cổng nhận chỉ hỏi mọi dòng của gói còn chỗ
+- **Còn hạn mức thì cho chạy**: cổng nhận chỉ hỏi mọi dòng của gói còn chỗ
   (đã dùng < trần) hay không, không giữ trước theo ước tính nữa. Lượt đã nhận
   được tính trọn lúc chốt, kể cả khi vượt trần; phần vượt hiện ngay trên dòng
   ("Vượt …") và lượt kế bị chặn. Không còn tràn phần thiếu sang gói kế hay ghi
@@ -610,8 +622,7 @@ trước khi nâng.
   lượt trung bình 0,31$), nên key còn hạn mức bị từ chối oan. Ví vẫn giữ trước
   như cũ, vì ví trả trước không xuống âm được. Lượt đang chạy lúc nâng bản mang
   phần giữ chỗ kiểu cũ được hoàn đúng phần đã giữ rồi mới tính.
-- **Đơn giá theo lượt gọi (`per_call_credit`) và bảng giá nguồn riêng** (#68,
-  #71): thêm cột `pricing_base.per_call_credit` tính theo micro-credit mỗi lượt
+- **Đơn giá theo lượt gọi (`per_call_credit`) và bảng giá nguồn riêng**: thêm cột `pricing_base.per_call_credit` tính theo micro-credit mỗi lượt
   (lược đồ 20 → 21), đọc `input_cost_per_query` của LiteLLM cho model rerank và
   bỏ phép nhân thừa 1.000.000× ở giá lượt. Bảo toàn `SearchUnits` qua
   `tokens.Reconcile`, gói `request` luôn trừ 1 lượt ở `money.chargeOf`, nhận
@@ -621,8 +632,7 @@ trước khi nâng.
 
 ### Ổn định
 
-- **API bổ sung (`Embeddings`, `Gemini Live`, `Decision`) và cổng người dùng**
-  (#68, #70, #71):
+- **API bổ sung (`Embeddings`, `Gemini Live`, `Decision`) và cổng người dùng**:
   - So khớp tên model không phân biệt chữ hoa và đồng bộ quy tắc `inTargets`
     trên cả `Embeddings` lẫn `Rerank` để khi tắt lẻ một model của nguồn riêng
     thì cổng chặn ngay (`model_not_served`), không rơi xuống ứng viên dự phòng
@@ -635,7 +645,7 @@ trước khi nâng.
   - Nâng thời gian chờ cho đường dài (`portal` `WriteTimeout: 120s`, gọi nhà
     cung cấp `90s`); `CloseOrphans` lúc khởi động đóng mọi request khác `count`
     (kể cả `rerank`) và hoàn phần giữ chỗ.
-- **Tắt "Gán credential cố định cho key này" lưu được, và giữ danh sách** (#67):
+- **Tắt "Gán credential cố định cho key này" lưu được, và giữ danh sách**:
   tắt công tắc từng ẩn cả nút Lưu của khối "Credential được gán", nên trạng thái
   tắt không bao giờ lưu được. Nút Lưu giờ luôn hiện. Lưu ở trạng thái tắt giữ
   mọi credential đã gán kèm trần với `enabled=false` thay vì xoá sạch như mã cũ,
@@ -643,10 +653,10 @@ trước khi nâng.
   không có ràng buộc nào đang bật là key không gán, nên định tuyến không đổi.
   `/keys/bindings` chỉ đòi credential còn trong danh mục với hàng đang bật. Số
   đếm trên tab và ở Tổng quan chỉ tính credential đang bật.
-- **Sửa bộ chọn model** (#65): gõ mẫu có `*` rồi Enter từng lỗi JavaScript và
+- **Sửa bộ chọn model**: gõ mẫu có `*` rồi Enter từng lỗi JavaScript và
   không thêm được gì (phép tìm mục trùng quét cả ô lọc, mà ô lọc chứa đúng chuỗi
   vừa gõ). Lỗi có ở mọi bộ chọn model, kể cả tab Giới hạn của key.
-- **Dọn gói chờ xoá theo cả nhóm** (#64): bản trước xoá từng dòng đã cạn, nên
+- **Dọn gói chờ xoá theo cả nhóm**: bản trước xoá từng dòng đã cạn, nên
   grant nhiều dòng mất đúng dòng đang chặn rồi phục vụ tiếp bằng các dòng còn
   lại.
 
@@ -661,63 +671,62 @@ trước khi nâng.
 
 ## 1.2.0
 
-Từ 1.1.0: 56 PR (#3–#58). Lược đồ dữ liệu 12 → 18, tự nâng bậc lúc khởi động.
+Từ 1.1.0: 56 PR. Lược đồ dữ liệu 12 → 18, tự nâng bậc lúc khởi động.
 Nâng bậc là một chiều: lùi về 1.1.0 thì phải phục hồi cả tệp dữ liệu đã sao lưu
 trước khi nâng.
 
 ### Tính năng mới
 
-- **Embeddings** (#32–#36): MKP tự phục vụ `/v1/embeddings` trên cổng người
+- **Embeddings**: MKP tự phục vụ `/v1/embeddings` trên cổng người
   dùng, bằng credential của CPA hoặc nguồn riêng của MKP. Có khuôn input chung,
   Gemini nhận được ảnh và tệp, giao thức dò theo từng model.
-- **Gemini Live** (#49): MKP tự phục vụ WebSocket `BidiGenerateContent`, vì CPA
+- **Gemini Live**: MKP tự phục vụ WebSocket `BidiGenerateContent`, vì CPA
   không có đường này. Mỗi lượt hỏi đáp tính là một request. Trang quản trị gộp
   hai đường vào trang "API bổ sung".
-- **Decision / System One** (#53): MKP tự phục vụ `POST /v1/systemone` cho Jev và
+- **Decision / System One**: MKP tự phục vụ `POST /v1/systemone` cho Jev và
   các model quyết định, vì CPA không có lối gọi này. Nguồn khai ở tab "Decision"
   của trang API bổ sung, mượn khoá của một credential CPA (ví dụ khối OpenCode)
   hoặc dùng khoá riêng. Tính tiền theo token vào và ra nhà cung cấp khai.
   Form nguồn lấy được danh sách model của nhà cung cấp để tick chọn, kèm giá
-  niêm yết và trạng thái giá MKP (#54, #55).
+  niêm yết và trạng thái giá MKP.
   Địa chỉ gốc theo chuẩn `TYPESAFE_BASE_URL` (mặc định `https://api.typesafe.ai`);
   MKP tự thử các đường gọi và đường liệt kê model đã biết rồi lưu đường chạy được
-  cho từng nguồn (#56). Đã đo danh sách thật của OpenRouter, Vercel, Venice, AI/ML
+  cho từng nguồn. Đã đo danh sách thật của OpenRouter, Vercel, Venice, AI/ML
   API và OpenCode. Cổng nhận thân nén zstd/gzip, thân multipart có ảnh, trần
   32 MiB và hai tiêu đề TypeSafe-Danger-Zone như API chính chủ, trả
-  `X-TypeSafe-Request-Id` (#57). Tự dò thêm khuôn thân và tiêu đề khoá: gọi được
+  `X-TypeSafe-Request-Id`. Tự dò thêm khuôn thân và tiêu đề khoá: gọi được
   Microsoft Foundry, ScaleDown, Cloudflare Workers AI (Jev và Clef), Google Gemini
-  Decisions và OpenAI Decisions, plugin dịch hai chiều về khuôn System One (#58).
-- **Đăng nhập Telegram** (#18, #19, #22): một nút cho đăng nhập, đăng ký và gắn
+  Decisions và OpenAI Decisions, plugin dịch hai chiều về khuôn System One.
+- **Đăng nhập Telegram**: một nút cho đăng nhập, đăng ký và gắn
   tài khoản. Hiện @username thay cho mã số. Mã giới thiệu bắt buộc ở cả đường
   Telegram.
-- **Gói gắn credential** (#3, #27): gói ghim được credential. Scheduler chọn
+- **Gói gắn credential**: gói ghim được credential. Scheduler chọn
   giống máy chủ trong tập credential đã thu hẹp.
 
 ### Tính tiền và đếm token
 
-- Một lần tính cho mọi gói (#4): gói token trừ token × hệ số, gói lượt luôn trừ
+- Một lần tính cho mọi gói: gói token trừ token × hệ số, gói lượt luôn trừ
   1. Bảng giá hiện hệ số.
-- Đếm token một đường (#3, #9, #34): thân request không tính tệp gửi dạng data
+- Đếm token một đường: thân request không tính tệp gửi dạng data
   URI. Embeddings chỉ đo phần chữ của input.
-- Giá nền là giá của chính model (#5, #8): nhiều nhà cung cấp cùng tên thì lấy
-  trung vị. Tự map giá xét hạng model (#7).
-- Ghi kết quả của lượt đếm token (#25). Đơn hàng giữ tên gói lúc mua (#39).
+- Giá nền là giá của chính model: nhiều nhà cung cấp cùng tên thì lấy
+  trung vị. Tự map giá xét hạng model.
+- Ghi kết quả của lượt đếm token. Đơn hàng giữ tên gói lúc mua.
 
 ### Ổn định
 
-- Hồ kết nối không còn tự khoá (#28, #45): các đường không xin thêm kết nối
+- Hồ kết nối không còn tự khoá: các đường không xin thêm kết nối
   trong lúc đang giữ khoá ghi.
-- Model của nguồn riêng không còn bị cổng nhận chặn bằng `model_not_served`
-  (#53). Cổng chỉ tin danh sách model của CPA, nên model của nguồn embedding
+- Model của nguồn riêng không còn bị cổng nhận chặn bằng `model_not_served`. Cổng chỉ tin danh sách model của CPA, nên model của nguồn embedding
   riêng (như Voyage) chưa từng gọi được.
-- Trang quản trị không chiếm hồ kết nối nữa (#50).
+- Trang quản trị không chiếm hồ kết nối nữa.
   - Nhịp 3 giây của trang Tổng quan hỏi tuyến nhẹ `/usage/live`.
   - Mọi nhịp tự động chờ lượt trước rồi mới gửi tiếp, và nghỉ khi tab bị ẩn.
   - Lời gọi của màn hình giữ tối đa 2 trên 4 kết nối; quá 10 giây thì trả
     503 "bận".
-- Request chat mà CPA im lặng quá 1 giờ được tự chốt theo số liệu đã gom (#50).
+- Request chat mà CPA im lặng quá 1 giờ được tự chốt theo số liệu đã gom.
   Trước đây chúng treo tới lần khởi động sau, kèm phần giữ chỗ hạn mức.
-- `request_view` không còn gộp lại cả bảng `settlements` ở mỗi câu hỏi (#51).
+- `request_view` không còn gộp lại cả bảng `settlements` ở mỗi câu hỏi.
   Kết quả giống hệt bản cũ.
   - Hai mươi request gần nhất: 0,65 s → 1 ms.
   - Thống kê 1 ngày: 1,42 s → 0,24 s.
@@ -726,20 +735,19 @@ trước khi nâng.
 
 ### Tương thích CPA
 
-- Đọc `config.yaml` của CPA ở cả khuôn cũ lẫn khuôn CPA 8, và tự tìm tệp ấy
-  (#6, #26).
-- Theo thay đổi của CPA 8.0.29 (#30): mã request hiện 8 ký tự cuối, không lưu
+- Đọc `config.yaml` của CPA ở cả khuôn cũ lẫn khuôn CPA 8, và tự tìm tệp ấy.
+- Theo thay đổi của CPA 8.0.29: mã request hiện 8 ký tự cuối, không lưu
   key gốc của CPA.
-- `deploy-plugin` kiểm bản đang chạy theo bản shadow của CPA (#44).
+- `deploy-plugin` kiểm bản đang chạy theo bản shadow của CPA.
 - Đã chạy trên CPA 8.0.42.
 
 ### Giao diện
 
 - Trang người dùng: menu điện thoại, kiểm key khi đã đăng nhập, đủ thông tin
-  key (#13, #15).
+  key.
 - Sửa nhiều lỗi nhỏ ở tên gọi khác, ghi chú, bảng phiên, hạn dùng gói và đơn
-  hàng của gói đã xoá (#16, #17, #20, #21, #38).
-- Lượt điều hướng cũ không đè trang của lượt mới (#41, #42).
+  hàng của gói đã xoá.
+- Lượt điều hướng cũ không đè trang của lượt mới.
 
 ### Lưu ý khi dùng
 
@@ -750,10 +758,7 @@ trước khi nâng.
   TEXT/AUDIO để đối chiếu sau.
   - Muốn thu đúng ngay bây giờ: đặt giá admin riêng cho model Live trong Bảng
     giá.
-- **Bản phát hành này chỉ có tệp cho linux/amd64.** Tài khoản GitHub hết phút
-  Actions từ 2026-11-06, nên bước dựng tạm chạy trên runner tự host (amd64,
-  không có trình biên dịch C chéo). Tệp cho linux/arm64 và darwin/arm64 sẽ quay
-  lại khi bước dựng trở về runner của GitHub.
+- **Bản phát hành này chỉ có tệp cho linux/amd64.**
 - **CPA có thể sập vì bộ nhớ hỏng khi nạp nhiều plugin Go cùng lúc.** Từ
   2026-09-15 tới 2026-11-23, máy chủ của tác giả gặp 8 lần như vậy (một lần mỗi
   khoảng 9 ngày). Plugin chạy dạng `.so` c-shared, mỗi plugin mang một runtime

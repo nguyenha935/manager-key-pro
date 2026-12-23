@@ -287,9 +287,9 @@ func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
 // Combo của model-router là model do một plugin phục vụ: máy chủ gọi hook
 // "đã chọn credential" của request gốc TRƯỚC khi có credential nào, rồi plugin
 // ấy chạy lại request cho model đích dưới một mã request MỚI. Credential thật vì
-// thế tới đây kèm một mã plugin này không biết. Đo ngày 2026-09-25: 6 trên 6
-// request combo không có credential, và cả 3 dòng chốt combo tính hệ số 1 thay
-// vì 7,5 của relaygate. Lượt chạy lại mang CÙNG mã request gốc, đúng mã mà bản
+// thế tới đây kèm một mã plugin này không biết. Đo ngày 2026-09-25: mọi
+// request combo đều không có credential, và dòng chốt combo tính hệ số 1 thay
+// vì hệ số đã đặt. Lượt chạy lại mang CÙNG mã request gốc, đúng mã mà bản
 // ghi mức dùng của nó mang.
 //
 // Mã gốc là bộ đếm đếm lại mỗi lần máy chủ khởi động, và bộ nhớ này cũng chết

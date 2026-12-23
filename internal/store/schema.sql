@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- Danh tính Telegram của tài khoản đã gắn: tên hiện và @username, để trang quản
 -- lý và trang người dùng nói được "đây là ai" thay cho một con số. Không lưu ảnh
--- đại diện (Cậu chốt 2026-10-05). Username Telegram đổi được bất kỳ lúc nào, nên
+-- đại diện (người vận hành chốt 2026-10-05). Username Telegram đổi được bất kỳ lúc nào, nên
 -- hàng được ghi đè ở mỗi lần gắn hay đăng nhập, mỗi tin người ấy gửi bot, và
 -- lượt soát định kỳ hỏi lại Telegram. Một BẢNG riêng chứ không phải cột của
 -- users: thêm bảng không cần bậc lược đồ, nên bản cũ vẫn lùi về được.
@@ -982,7 +982,7 @@ CREATE TABLE IF NOT EXISTS credential_quota (
 -- request_id)": SQLite không đẩy được điều kiện của câu hỏi ngoài vào bảng gộp
 -- ấy, nên MỌI câu hỏi qua khung nhìn phải gộp lại toàn bộ bảng settlements
 -- (MATERIALIZE), kể cả câu chỉ lấy hai mươi hàng mới nhất. Đo trên bản sao dữ
--- liệu ngày 2026-11-13 (121.055 request, 120.400 dòng chốt): hai mươi hàng mới
+-- liệu khoảng một trăm nghìn request: hai mươi hàng mới
 -- nhất 425 ms, nhóm theo model trong một giờ 422 ms, năm mươi hàng của một key
 -- 466 ms; bản này cả ba dưới 1 ms, và quét toàn bảng 872 ms xuống 763 ms. Kết
 -- quả giống hệt bản trước trên cả 51 cột của mọi hàng.

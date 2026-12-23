@@ -14,10 +14,7 @@ import (
 // Kiro là nhà cung cấp cho số TUYỆT ĐỐI: currentUsage và usageLimit theo đơn vị
 // lượt, nên nó quy ra phần trăm được.
 //
-// Đường gọi và tên trường lấy từ kiro-plugin, nơi chúng đã được đo trên
-// credential thật. GIỮ KHỚP BẰNG TAY: MKP không nhập mã của plugin khác, vì
-// một bản cập nhật của plugin ấy không được phép làm vỡ đường tiền của MKP.
-// Nguồn đối chiếu: cmd/kiro-plugin/usage.go và internal/kiroroute/route.go.
+// Đường gọi và tên trường đã được đo trên credential thật.
 type kiroProbe struct{}
 
 func init() { Register("kiro", "", kiroProbe{}) }
@@ -56,8 +53,7 @@ const kiroDefaultRegion = "us-east-1"
 
 // kiroControlPlaneHosts là bảng vùng của mặt phẳng điều khiển Kiro.
 //
-// Bảng ĐÓNG có chủ ý, chép đúng cách kiroroute làm và vì cùng một lý do họ ghi:
-// một vùng không nhận ra phải ra KHÔNG CÓ host, chứ không được ghép tên máy
+// Bảng ĐÓNG có chủ ý: một vùng không nhận ra phải ra KHÔNG CÓ host, chứ không được ghép tên máy
 // theo khuôn. Đoán tên máy là thứ đã sinh ra những lời gọi tới
 // codewhisperer.eu-central-1.amazonaws.com, một tên không có bản ghi DNS.
 var kiroControlPlaneHosts = map[string]string{
@@ -79,8 +75,8 @@ var kiroAmazonQHosts = map[string]string{
 
 // usageURL dựng đường gọi getUsageLimits.
 //
-// Hai mặt phẳng, và chọn sai là 400. Đã đo trên credential thật (kiroroute ghi
-// lại số đo ngày 2026-09-06):
+// Hai mặt phẳng, và chọn sai là 400. Đã đo trên credential thật ngày
+// 2026-09-06:
 //
 //	GET management.us-east-1.kiro.dev/getUsageLimits -> 400 "Invalid profileArn." với Builder ID
 //	GET q.us-east-1.amazonaws.com/getUsageLimits     -> 200 với Builder ID
@@ -112,8 +108,8 @@ func (c kiroCred) usageURL() (string, error) {
 	return base + "/getUsageLimits?" + query.Encode(), nil
 }
 
-// kiroUsageResponse là phần phản hồi probe này đọc. Tên trường chép từ
-// kiro-plugin, nơi chúng đã đo trên credential thật.
+// kiroUsageResponse là phần phản hồi probe này đọc. Tên trường đo
+// trên credential thật.
 type kiroUsageResponse struct {
 	NextDateReset      any `json:"nextDateReset"`
 	UsageBreakdownList []struct {

@@ -8,48 +8,107 @@ Mọi điều dưới đây cũng hiện trong trang quản trị, ở **Hệ th
 **Hệ thống · Trang người dùng**. Trang quản trị dựng mẫu cấu hình bằng số thật
 của máy đang chạy, nên ưu tiên đọc ở đó.
 
-## 1. Khai plugin trong CPA
+## 1. Cài plugin
 
-Trước hết, `config.yaml` của CPA phải có khoá quản trị và ít nhất một api-key:
+Cần CLIProxyAPI 8.1.2 trở lên, **bản có plugin**: tệp tải về không mang đuôi `_no-plugin`. Có gói
+cho Linux (amd64, arm64), macOS (arm64, amd64) và Windows (amd64).
+
+### Bước 1: khoá của CPA
+
+Trong `config.yaml` của CPA, đặt khoá quản trị và ít nhất một khoá client. Hai mục này đã có sẵn
+trong tệp mẫu của CPA, nên **sửa tại chỗ**, đừng thêm mục thứ hai:
 
 ```yaml
-remote-management:
+management:
   secret-key: "<khoá quản trị>"   # chuỗi dài tự đặt
   allow-remote: false             # true khi cần mở trang quản trị từ máy khác
-api-keys:
-  - "<khoá riêng của CPA>"        # openssl rand -hex 32
+access:
+  api-keys:
+    - "<khoá riêng của CPA>"      # openssl rand -hex 32
 ```
 
+- Tệp khuôn cũ (trước CPA 8) gọi hai mục này là `remote-management.secret-key` và `api-keys` ở gốc
+  tệp. Tệp có cả hai khuôn thì CPA lấy khuôn mới, kể cả khi giá trị ở đó trống.
 - Để trống `secret-key` thì CPA tắt mọi đường quản trị và trang quản trị của MKP không
   nạp được gì.
 - MKP dùng khoá đầu tiên trong `api-keys` để đọc danh sách model của CPA; không có khoá
   nào thì danh sách ấy trống. **Đừng đưa khoá này cho khách**: lượt gọi bằng nó không
-  tính tiền cho ai. Tệp mẫu của CPA có sẵn các khoá `your-api-key-…`, phải thay hết.
+  tính tiền cho ai. Tệp mẫu của CPA có sẵn các khoá `your-api-key-…` mà ai cũng biết,
+  phải thay hết.
 
-Đặt tệp thư viện vào thư mục plugin của CPA theo hệ điều hành và kiến trúc, ví
-dụ `plugins/linux/amd64/manager-key-pro.so`, rồi khai trong `config.yaml` của
-CPA:
+### Bước 2: khoá mã hoá
+
+MKP mã hoá các key đã tạo bằng một khoá riêng. Tạo **một lần** bằng `openssl rand -hex 32`, cất một
+bản ở nơi khác máy chủ, cùng chỗ với bản sao lưu: mất nó là không đọc lại được các key đã tạo. Đưa nó
+cho CPA qua biến môi trường:
+
+- **systemd**: `systemctl edit <dịch vụ CPA>` rồi thêm
+
+  ```ini
+  [Service]
+  Environment=MKP_ENCRYPTION_KEY=<64 ký tự hex>
+  ```
+
+- **Docker Compose**: thêm `MKP_ENCRYPTION_KEY=<64 ký tự hex>` vào tệp `.env`, và ở dịch vụ CPA
+
+  ```yaml
+  environment:
+    - MKP_ENCRYPTION_KEY=${MKP_ENCRYPTION_KEY}
+  ```
+
+- **Chạy tay**: `export MKP_ENCRYPTION_KEY=…` ở đúng cửa sổ sẽ chạy CPA.
+
+Thiếu khoá thì plugin vẫn chạy, nhưng tạo key, đổi chuỗi key và lộ lại key đều bị từ chối, và trang
+quản trị nói rõ biến nào đang rỗng.
+
+### Bước 3: khai plugin
+
+CPA chạy trực tiếp trên máy:
 
 ```yaml
 plugins:
   enabled: true
   dir: "plugins"
+  store-sources:
+    - "https://raw.githubusercontent.com/nguyenha935/cliproxy-plugins/main/registry.json"
   configs:
     manager-key-pro:
       enabled: true
-      encryption_key: env:MKP_ENCRYPTION_KEY   # 64 ký tự hex: openssl rand -hex 32
+      encryption_key: env:MKP_ENCRYPTION_KEY
       portal_listen: 127.0.0.1:8788            # trang người dùng, mặc định; xem mục 3
 ```
 
-`encryption_key` là **bắt buộc để tạo key**: thiếu nó thì plugin vẫn chạy nhưng
-tạo key, đổi chuỗi key và lộ lại key đều bị từ chối. Giữ khoá này cẩn thận, mất
-nó là không đọc lại được các key đã tạo.
+CPA chạy bằng Docker thì hai dòng cuối khác đi, và phải khai **ngay từ đầu**: tệp dữ liệu nằm ngoài
+volume là mất hết khách, ví và key khi dựng lại container.
+
+```yaml
+      portal_listen: ":8788"                   # công bố bằng -p 127.0.0.1:8788:8788
+      db_path: /CLIProxyAPI/plugins/mkp.db     # một thư mục đã gắn volume
+```
+
+Khi CPA chạy trực tiếp trên máy, hai khoá đường dẫn `db_path` và `cpa_config_path` **để trống** là
+đúng: MKP tự tìm (mục 2).
+
+### Bước 4: đặt thư viện
+
+Chọn một cách:
+
+- **Từ kho plugin của CPA**: khởi động lại CPA, mở trang quản lý CPA, vào kho plugin, chọn Manager
+  Key Pro và bấm cài.
+- **Bằng tay**: tải gói đúng hệ điều hành và kiến trúc ở
+  [trang phát hành](https://github.com/nguyenha935/manager-key-pro/releases) cùng tệp `.sha256` của
+  nó, rồi
+
+  ```bash
+  sha256sum -c manager-key-pro_*_linux_amd64.zip.sha256
+  unzip manager-key-pro_*_linux_amd64.zip manager-key-pro.so -d plugins/linux/amd64/
+  ```
+
+  và khởi động lại CPA. macOS dùng `.dylib` trong `plugins/darwin/<kiến trúc>/`, Windows dùng `.dll`
+  trong `plugins/windows/amd64/`.
 
 Plugin đã nạp thì trang quản trị nằm ở mục **Manager Key Pro** trong menu của trang quản
 lý CPA (`http://<máy chủ>:8317/management.html`).
-
-Hai khoá đường dẫn `db_path` và `cpa_config_path` **để trống** là đúng cho
-mọi cách cài chuẩn: MKP tự tìm (mục 2).
 
 ## 2. Đường dẫn
 
@@ -121,6 +180,12 @@ và mẫu cấu hình đã điền sẵn số của máy.
 `/v1/embeddings`, `/v1/rerank`, `/v2/rerank`, `/v1/systemone` và Gemini Live đi về
 cổng trang người dùng vì CPA không có bốn đường ấy; MKP tự phục vụ chúng, xem mục 4, 5 và 6.
 
+**Trang quản trị của CPA không được ra Internet.** Proxy hay tunnel chạy cùng máy thì CPA thấy mọi
+lượt gọi đến từ `127.0.0.1`, nên `allow-remote: false` không chặn được người ngoài; ai gõ sai khoá
+vài lần còn khoá luôn trang quản trị 30 phút. Các mẫu dưới đây trả 404 cho những đường ấy. Mở trang
+quản trị từ xa bằng `ssh -L 8317:127.0.0.1:8317 <máy chủ>` rồi vào
+`http://127.0.0.1:8317/management.html`.
+
 ### Cloudflare Tunnel có tên (khuyên dùng)
 
 Không cần mở cổng nào. Cần tên miền đã đưa vào Cloudflare.
@@ -138,6 +203,9 @@ hostname:
 tunnel: <MÃ TUNNEL>
 credentials-file: /root/.cloudflared/<MÃ TUNNEL>.json
 ingress:
+  - hostname: api.example.com
+    path: ^/(management\.html|v0/management|v8/management|v0/resource)(/|$)
+    service: http_status:404
   - hostname: api.example.com
     path: ^/user(/|$)
     service: http://127.0.0.1:8788
@@ -169,11 +237,16 @@ sudo systemctl restart cloudflared
 
 Tạo bản ghi DNS A trỏ về IP máy chủ, chỉ mở cổng 80 và 443. Không mở thẳng 8317
 hay 8788. Các mẫu dưới đây gọi CPA bằng HTTP trên chính máy; CPA tự bật HTTPS
-(`server.tls.enable`) thì đổi `http://127.0.0.1:8317` thành `https://` và cho proxy bỏ
-qua tên trong chứng chỉ.
+(`server.tls.enable`, khuôn cũ là `tls.enable`) thì đổi `http://127.0.0.1:8317` thành `https://` và cho proxy bỏ
+qua tên trong chứng chỉ. CPA chỉ nghe ở một địa chỉ riêng (`server.host`, khuôn cũ là `host`) thì thay
+`127.0.0.1:8317` bằng địa chỉ ấy; mẫu trong trang quản trị đã điền sẵn.
 
 ```caddyfile
 api.example.com {
+	@admin path /management.html /v0/management* /v8/management* /v0/resource*
+	handle @admin {
+		respond 404
+	}
 	@portal path /user /user/* /v1/embeddings /v1/rerank /v2/rerank /v1/systemone /ws/google.ai.generativelanguage.* /v1alpha/ws/* /v1beta/ws/*
 	handle @portal {
 		reverse_proxy 127.0.0.1:8788
@@ -230,7 +303,7 @@ khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Rerank ở
 **Trước khi cập nhật**, tạo một bản sao lưu ở **Hệ thống · Sao lưu** và cất ở máy
 khác.
 
-Cập nhật từ kho plugin của CPA không cần khởi động lại CPA: bản cũ tự nhả cổng trang
+Cập nhật từ kho plugin của CPA (dòng `store-sources` ở mục 1) không cần khởi động lại CPA: bản cũ tự nhả cổng trang
 người dùng và tệp dữ liệu cho bản mới. Những request đang chạy đúng lúc ấy vẫn trả
 lời xong nhưng không tính tiền, và khách gọi trong khoảng một giây giữa hai bản nhận
 401 (đang có kết nối dài ở trang người dùng thì tới năm giây). **Riêng lần cập nhật từ bản 1.3.0 trở về trước thì phải khởi động lại CPA ngay

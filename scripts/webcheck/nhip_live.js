@@ -2,7 +2,7 @@
 //
 // Ngày 2026-11-13 trang Tổng quan hỏi lại cả khối thống kê ba giây một lần,
 // mỗi lượt tốn ba tới năm giây, và setInterval gửi lượt mới bất kể lượt cũ.
-// Hai tab mở cả ngày gửi 12.635 lượt; từ 14:08 tới 14:19 plugin nghẽn và khách
+// Hai tab mở cả ngày gửi hơn mười nghìn lượt, plugin nghẽn và khách
 // nhận 401. Cổng này chạy THẬT hàm liveEvery cắt ra từ trang, với đồng hồ và
 // document giả, rồi soi ba chỗ:
 //   - nhịp không gọi lượt mới khi lượt trước chưa về, và nghỉ khi tab ẩn;

@@ -1,4 +1,4 @@
-{"message":{"content":[],"id":"msg_26716e25-9334-46a1-a8ef-","model":"claude-sonnet-4-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"input_tokens":0,"output_tokens":0}},"type":"message_start"}
+{"message":{"content":[],"id":"msg_00000000-0000-0000-0000-","model":"claude-sonnet-4-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"input_tokens":0,"output_tokens":0}},"type":"message_start"}
 {"content_block":{"text":"","type":"text"},"index":0,"type":"content_block_start"}
 {"delta":{"text":"xxx","type":"text_delta"},"index":0,"type":"content_block_delta"}
 {"delta":{"text":"xxxxx","type":"text_delta"},"index":0,"type":"content_block_delta"}

@@ -5,9 +5,8 @@ import "testing"
 // kiroPhảnHồiThật là phản hồi getUsageLimits ĐO ĐƯỢC trên credential thật ngày
 // 2026-09-15, đã bỏ khối userInfo vì nó mang email và mã người dùng.
 //
-// VÌ SAO GIỮ NGUYÊN VĂN. Bộ đọc của gói này được viết từ tên trường chép lại
-// của kiro-plugin, tức từ một bản ghi chứ không từ một phản hồi. Ba chỗ trong
-// phản hồi thật khác với điều em đoán, và cả ba chỉ lộ ra khi gọi thật:
+// VÌ SAO GIỮ NGUYÊN VĂN. Bộ đọc của gói này được viết từ một bản ghi chép
+// lại chứ không từ một phản hồi. Ba chỗ trong phản hồi thật khác với điều dự đoán, và cả ba chỉ lộ ra khi gọi thật:
 //
 //   - resourceType là "CREDIT", không phải "AGENTIC_REQUEST" như tham số truy
 //     vấn gợi ý. Scope vì thế là CREDIT.

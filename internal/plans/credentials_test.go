@@ -27,7 +27,7 @@ func TestTapCredentialDiVeDuocNguyenVan(t *testing.T) {
 
 	muốn := []Credential{
 		credThử("codex", 1_000_000),
-		credThử("claude:apikey:8da3a8c3", 500),
+		credThử("claude:apikey:0a1b2c3d", 500),
 	}
 	if err := ReplaceCredentials(db, pkg.ID, muốn); err != nil {
 		t.Fatalf("ghi tập credential: %v", err)
@@ -40,7 +40,7 @@ func TestTapCredentialDiVeDuocNguyenVan(t *testing.T) {
 		t.Fatalf("đọc ra %d dòng, muốn 2", len(được))
 	}
 	// Thứ tự theo mã, nên claude đứng trước codex.
-	if được[0].AccountRef != "claude:apikey:8da3a8c3" || được[1].AccountRef != "codex" {
+	if được[0].AccountRef != "claude:apikey:0a1b2c3d" || được[1].AccountRef != "codex" {
 		t.Fatalf("thứ tự = %q, %q", được[0].AccountRef, được[1].AccountRef)
 	}
 	if được[0].CapAmount != 500 || được[0].CapDimension != DimensionToken || được[0].CapWindowHours != 24 {

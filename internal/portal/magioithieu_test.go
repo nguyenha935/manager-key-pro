@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// MÃ GIỚI THIỆU BẮT BUỘC Ở CẢ ĐƯỜNG TELEGRAM (Cậu báo 2026-10-06).
+// MÃ GIỚI THIỆU BẮT BUỘC Ở CẢ ĐƯỜNG TELEGRAM (người vận hành báo 2026-10-06).
 //
 // Bật "chỉ nhận đăng ký qua liên kết giới thiệu" thì đường mật khẩu chặn đúng,
 // còn đường Telegram vẫn tạo tài khoản không cần mã: đo trên bản thật ngày

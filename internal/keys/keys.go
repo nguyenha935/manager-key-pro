@@ -160,8 +160,7 @@ func ByUser(db *store.DB, userID string) ([]Key, error) {
 // mốc tạo xếp theo thứ tự SQLite thấy tiện, và thứ tự ấy đổi giữa hai câu. Với
 // LIMIT/OFFSET thì hệ quả là một hàng bị bỏ qua hoặc hiện hai lần ở ranh giới
 // trang, không một lời báo nào. Mốc tạo tính bằng mili giây nên trùng là chuyện
-// có thể: cùng một giao dịch mua có thể sinh hai key trong một mili giây, và
-// trên dữ liệu đang chạy hôm nay chưa trùng lần nào (8 key, 0 cặp trùng).
+// có thể: cùng một giao dịch mua có thể sinh hai key trong một mili giây.
 
 // Cursor là mốc của trang trước, theo đúng thứ tự đã khai.
 //

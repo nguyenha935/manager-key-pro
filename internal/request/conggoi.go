@@ -12,7 +12,7 @@ import (
 
 // Cổng của LỚP GÓI, chạy TRƯỚC phép giữ chỗ và trước lớp key.
 //
-// Luật Cậu chốt: gói là lớp TRÊN của key, phải qua được gói mới xuống tới
+// Luật người vận hành chốt: gói là lớp TRÊN của key, phải qua được gói mới xuống tới
 // quyền của key. Key không mất gì — bộ máy quyền và chặn của nó giữ nguyên
 // từng dòng; đây là một tầng mới nằm trên.
 //

@@ -2,12 +2,8 @@
 # -*- coding: utf-8 -*-
 """Chạy một câu SQL ĐỌC trên tệp dữ liệu, in ra y như CLI sqlite3 chế độ list.
 
-VÌ SAO TỆP NÀY TỒN TẠI. CLI `sqlite3` không còn trên máy này: lệnh
-`apt-get autoremove -y --purge` lúc 11:08:44 ngày 2026-09-19 dọn nó theo cùng
-đợt xoá CloudPanel (nhật ký apt ghi rõ `sqlite3:amd64 (3.45.1-1ubuntu2.7)`),
-trong khi `libsqlite3-0` vẫn còn. Luật của Cậu là hệ thống gọn nhẹ sạch, không
-cài thêm gói, nên ba kịch bản gate chuyển sang module `sqlite3` của python3 -
-nó nằm trong chính bản python của hệ, không phải một gói mới.
+VÌ SAO TỆP NÀY TỒN TẠI. Kịch bản không được đòi CLI `sqlite3`: nhiều máy chủ
+không cài nó, còn module `sqlite3` đã nằm sẵn trong python3 của hệ.
 
 CÙNG CÁCH IN VỚI CLI, để hai kịch bản kia không phải đổi cách đọc kết quả:
 các cột trong một hàng nối bằng dấu `|`, các hàng cách nhau bằng dòng mới, NULL

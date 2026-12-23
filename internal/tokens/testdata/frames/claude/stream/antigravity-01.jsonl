@@ -1,4 +1,4 @@
-{"type":"message_start","message":{"id":"Fz6larPlJKvfg8UPlOfV8QQ","type":"message","role":"assistant","content":[],"model":"gemini-3.8-flash","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":9104,"output_tokens":2}}}
+{"type":"message_start","message":{"id":"00000000000000000000000","type":"message","role":"assistant","content":[],"model":"gemini-3.8-flash","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":9104,"output_tokens":2}}}
 {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
 {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"xxxxx"}}
 {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}

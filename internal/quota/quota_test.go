@@ -114,8 +114,8 @@ func TestĐọcMốcLàmMớiBốnDạng(t *testing.T) {
 	}
 }
 
-// Khoá đăng ký là CẶP nhà cung cấp và host, vì chín credential tương thích
-// OpenAI trên máy thật trải trên bảy base URL với bảy API số dư khác nhau.
+// Khoá đăng ký là CẶP nhà cung cấp và host, vì các credential tương thích
+// OpenAI trải trên nhiều base URL với API số dư khác nhau.
 func TestKhoáĐăngKýTheoCặpVàCụThểThắngChung(t *testing.T) {
 	giu := registered
 	registered = map[string]Prober{}

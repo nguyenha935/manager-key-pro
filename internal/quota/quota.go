@@ -3,7 +3,7 @@
 // Khác hẳn trần thủ công đã có. Trần thủ công là con số người vận hành tự đặt,
 // và MKP tự đếm mức dùng của chính nó. Ở đây con số là của nhà cung cấp, nên
 // nó biết cả phần đã tiêu qua đường khác: một credential dùng chung với máy
-// khác, hay chính Cậu gọi tay, đều nằm trong con số ấy.
+// khác, hay chính người vận hành gọi tay, đều nằm trong con số ấy.
 //
 // Hai nguồn nạp cùng đổ vào MỘT khuôn:
 //
@@ -130,7 +130,7 @@ func (o Observation) Stale(now int64) bool {
 
 // FromUsedTotal dựng một quan sát từ mức đã dùng và tổng hạn mức tuyệt đối.
 //
-// Đây là phép tính Cậu nói: không phải phần trăm thì tính phần trăm trên tổng
+// Đây là phép tính người vận hành nói: không phải phần trăm thì tính phần trăm trên tổng
 // số. OmniRoute gói đúng phép này thành createQuotaFromUsage, và gói ở đây
 // cùng một chỗ để không nhà cung cấp nào tự chia lại theo cách riêng.
 func FromUsedTotal(used, total float64, dim Dimension) Observation {

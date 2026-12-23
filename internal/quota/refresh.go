@@ -38,8 +38,8 @@ func (r Report) String() string {
 
 // Refresh dò lại hạn mức cho những credential tới hạn.
 //
-// KHÔNG dò mọi credential mỗi vòng. Ba mươi chín credential kiro nhân một lời
-// gọi mỗi vòng là ba mươi chín lời gọi mà không ai đang cần, nên cửa lọc nằm ở
+// KHÔNG dò mọi credential mỗi vòng. Mỗi credential một lời gọi mỗi vòng là hàng
+// chục lời gọi mà không ai đang cần, nên cửa lọc nằm ở
 // phần nối dây: nó chỉ đưa vào đây những credential mà người vận hành THẬT SỰ
 // đã đặt trần theo phần trăm hạn mức.
 //

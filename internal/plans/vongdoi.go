@@ -11,7 +11,7 @@ import (
 
 // Vòng đời gói: MỘT cơ chế chung cho mọi gói.
 //
-// Luật Cậu chốt, và cả ba nhánh dùng chung đúng một đường đi để không sinh
+// Luật người vận hành chốt, và cả ba nhánh dùng chung đúng một đường đi để không sinh
 // bug ngầm:
 //
 //	ẩn gói   → ngừng bán, và xám trên key ĐANG GIỮ nó, nhưng grant còn dùng
@@ -22,7 +22,7 @@ import (
 //	           mới ra đời trỏ về nó. Đây chỉ là đường tắt của "xoá gói cũ,
 //	           tạo gói mới", nên cùng một cơ chế. Đổi phần TRƯNG BÀY (tên, mô
 //	           tả, hiện trên trang user, điều kiện bán) thì sửa tại chỗ: bắt
-//	           tạo gói mới chỉ để bật tắt hiển thị là vô lý (Cậu chốt
+//	           tạo gói mới chỉ để bật tắt hiển thị là vô lý (người vận hành chốt
 //	           2026-10-05).
 //	admin xoá → grant ĐÃ XÁM xoá ngay; grant còn dùng được thì dùng hết mới
 //	           tự xoá; hàng packages mất CUỐI CÙNG.

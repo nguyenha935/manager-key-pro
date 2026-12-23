@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 )
@@ -30,6 +34,8 @@ type telegramGiả struct {
 	secret  string
 	loại    []any
 	gọi     map[string]int
+	// chậmLầnĐầu giữ lượt getMe đầu tiên lại chừng ấy.
+	chậmLầnĐầu time.Duration
 	// chats là những người getChat trả lời được; mã khác nhận "chat not found".
 	chats map[int64]map[string]any
 }
@@ -44,6 +50,12 @@ func dựngTelegramGiả(t *testing.T, tênBot string) *telegramGiả {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		g.gọi[phần[1]]++
+		if chậm := g.chậmLầnĐầu; phần[1] == "getMe" && chậm > 0 {
+			g.chậmLầnĐầu = 0
+			g.mu.Unlock()
+			time.Sleep(chậm)
+			g.mu.Lock()
+		}
 		var result any
 		switch phần[1] {
 		case "getMe":
@@ -228,7 +240,7 @@ func TestBotDatWebhookVeDungTrang(t *testing.T) {
 
 // TestBotChuaNoiThiNutAn: có token và tên bot mà bot chưa nối thì không có nút.
 //
-// Đây đúng là cấu hình máy thật lúc Cậu báo lỗi 2026-10-04: token, tên bot và
+// Đây đúng là cấu hình máy thật lúc người vận hành báo lỗi 2026-10-04: token, tên bot và
 // bí mật đều có, trang hiện nút, nhưng không gì nhận /start, nên người dùng bấm
 // Start rồi chờ tới hết hạn.
 func TestBotChuaNoiThiNutAn(t *testing.T) {
@@ -583,7 +595,7 @@ func TestGanTelegramPhienDoiThiChan(t *testing.T) {
 
 // TestHoiLaiKhongBiChanTranDangNhap: trang hỏi mỗi hai giây trong tối đa năm
 // phút. Bản trước đếm lượt hỏi chung xô 10 lượt một phút với đăng nhập, nên lượt
-// thứ mười bị chặn và trang thôi chờ - đúng lỗi Cậu báo 2026-10-04.
+// thứ mười bị chặn và trang thôi chờ - đúng lỗi người vận hành báo 2026-10-04.
 func TestHoiLaiKhongBiChanTranDangNhap(t *testing.T) {
 	h := newHarness(t)
 	bậtTelegram(t, h)
@@ -615,5 +627,68 @@ func TestTuyenWidgetCuDaBo(t *testing.T) {
 		if code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
 			t.Errorf("tuyến cũ %s vẫn trả %d", path, code)
 		}
+	}
+}
+
+// TestDuongHamLenThiSoatLaiBot: trong chế độ đường hầm nhanh, địa chỉ công khai chỉ có sau khi
+// cổng đã chạy. Đợi tới lượt soát định kỳ thì nút Telegram ẩn suốt năm phút sau mỗi lần khởi
+// động, và đổi cách công bố thì webhook còn trỏ về địa chỉ cũ.
+func TestDuongHamLenThiSoatLaiBot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cloudflared giả là kịch bản sh")
+	}
+	g := dựngTelegramGiả(t, "bot_thu")
+	h := newHarness(t)
+	càiBot(h, "bot_thu")
+	giả := filepath.Join(t.TempDir(), "cloudflared")
+	if err := os.WriteFile(giả, []byte("#!/bin/sh\nsleep 0.7\necho 'https://moi-len.trycloudflare.com' >&2\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.set(settingTunnelBinary, giả)
+	h.set(settingTunnelMode, TunnelQuick)
+	chờ := func(muốn string) {
+		t.Helper()
+		var có string
+		for hạn := time.Now().Add(5 * time.Second); có != muốn && time.Now().Before(hạn); {
+			time.Sleep(20 * time.Millisecond)
+			g.mu.Lock()
+			có = g.webhook
+			g.mu.Unlock()
+		}
+		if có != muốn {
+			t.Errorf("webhook trỏ về %q, muốn %q", có, muốn)
+		}
+	}
+	h.server.startTunnelIfEnabled()
+	t.Cleanup(func() { h.server.currentTunnel().Stop() })
+	h.server.SoátBot() // lượt soát lúc khởi động: chưa có địa chỉ nào
+	chờ("https://moi-len.trycloudflare.com/user" + đườngWebhookBot)
+	if err := h.server.SetTunnelMode(TunnelNamed); err != nil {
+		t.Fatal(err)
+	}
+	chờ("https://vi-du.test/user" + đườngWebhookBot)
+}
+
+// TestSoatBotKhongDeNhau: lượt soát của địa chỉ cũ còn đang hỏi Telegram thì người vận hành đổi sang
+// tên miền riêng. Lượt cũ về sau cùng mà đặt lại webhook là bot trỏ vào một đường hầm đã chết, trong
+// khi trang quản trị báo sẵn sàng.
+func TestSoatBotKhongDeNhau(t *testing.T) {
+	g := dựngTelegramGiả(t, "bot_thu")
+	g.chậmLầnĐầu = 400 * time.Millisecond
+	h := newHarness(t)
+	càiBot(h, "bot_thu")
+	h.set(settingPortalPublicURL, "https://ham-cu.test")
+	cũ := make(chan struct{})
+	go func() { h.server.SoátBot(); close(cũ) }()
+	for hạn := time.Now().Add(3 * time.Second); g.số("getMe") == 0 && time.Now().Before(hạn); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.set(settingPortalPublicURL, "https://vi-du.test")
+	h.server.SoátBot()
+	<-cũ
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.webhook != "https://vi-du.test/user"+đườngWebhookBot {
+		t.Errorf("webhook trỏ về %s, là địa chỉ đã bỏ", g.webhook)
 	}
 }

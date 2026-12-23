@@ -468,7 +468,7 @@ func TestTrangNhungBangDichChuKhongVietLaiBangThuHai(t *testing.T) {
 	if !strings.Contains(page, `const BASE = "/user"`) {
 		t.Error("trang không biết tiền tố đường dẫn của chính nó")
 	}
-	// Đăng nhập Telegram là MỘT nút mở app, không còn Login Widget (Cậu chốt
+	// Đăng nhập Telegram là MỘT nút mở app, không còn Login Widget (người vận hành chốt
 	// 2026-10-04): đặt tên bot rồi mà trang vẫn không được nạp script widget.
 	if strings.Contains(page, "telegram-widget") || strings.Contains(page, "data-telegram-login") {
 		t.Error("trang còn nạp Telegram Login Widget")

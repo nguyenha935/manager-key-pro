@@ -9,7 +9,7 @@ package config
 // Đổi ở đây thì phải đổi kèm hai chỗ NGOÀI kho: tag của kho, và trường
 // "version" của mục manager-key-pro trong registry.json ở kho
 // nguyenha935/cliproxy-plugins.
-const Version = "1.3.0"
+const Version = "1.4.0"
 
 // RegistrationMetadata trả về khối metadata cho plugin.register.
 // ConfigFields là thứ điều khiển trình soạn cấu hình trực quan của panel, nên
@@ -35,7 +35,7 @@ func RegistrationMetadata() map[string]any {
 		// chung. Đường /v0/management cũng không dùng được: panel vẽ logo bằng
 		// một thẻ ảnh, mà thẻ ảnh không gửi được khoá quản trị. Chỉ
 		// /v0/resource/plugins/<id>/ là đường máy chủ mở cho trình duyệt xem
-		// thẳng, và đó cũng là đường Kiro dùng.
+		// thẳng.
 		"Logo": "/v0/resource/plugins/manager-key-pro/brand",
 		"ConfigFields": []map[string]any{
 			{

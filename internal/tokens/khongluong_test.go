@@ -2,8 +2,7 @@ package tokens
 
 import "testing"
 
-// Khung thật, rút từ log gốc v1-messages của CPA.
-// Chữ đã cắt ngắn, HÌNH DẠNG giữ nguyên: khối suy luận không luồng mang chữ ở
+// Khung dựng theo HÌNH DẠNG thật của v1-messages: khối suy luận không luồng mang chữ ở
 // trường thinking và một chữ ký base64 ở trường signature.
 const khungKhongLuong = `{"id":"msg_1fee","type":"message","role":"assistant",` +
 	`"model":"claude-opus-5","content":[` +

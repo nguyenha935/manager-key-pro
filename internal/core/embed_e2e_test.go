@@ -596,7 +596,7 @@ func (h *embedHarness) chốtCủa(id string) (source, note string, total, cost,
 	return
 }
 
-// TestEmbedCauNganTinLoiKhaiThat dựng lại lượt thật c6e12c16 ngày 2026-10-16:
+// TestEmbedCauNganTinLoiKhaiThat dựng lại một lượt thật ngày 2026-10-16:
 // một câu ngắn, Google khai 1 token. Bản cũ đo cả thân JSON, đọc ra hàng chục
 // byte một token, bác lời khai đúng và thu 17 token.
 func TestEmbedCauNganTinLoiKhaiThat(t *testing.T) {

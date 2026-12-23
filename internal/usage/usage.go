@@ -121,7 +121,7 @@ func AutoRange(db *store.DB, userID, keyID string) (Range, bool) {
 // Bản trước chọn user_id TRƯỚC, nên trang Key của cổng người dùng (hỏi bằng cả
 // hai mã) nhận mốc tự chọn và con số "toàn thời gian" của cả tài khoản: đo
 // 2026-10-03, một key 9 dòng log được tự chọn mốc 1 giờ (key không có request
-// nào trong đó) và được nói "Toàn thời gian có 18.373 request".
+// nào trong đó) và được nói "Toàn thời gian có N request".
 func phạmViRequest(userID, keyID string) (string, []any) {
 	var where []string
 	var args []any

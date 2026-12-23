@@ -11,7 +11,10 @@ package hostcfg
 
 import (
 	"fmt"
+	"net"
 	"os"
+	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -30,6 +33,28 @@ func Read(path string, out any) error {
 	return root.Decode(out)
 }
 
+// LocalAddr là địa chỉ để gọi máy chủ CPA từ chính máy của nó: loopback khi nó nghe mọi
+// interface, và đúng địa chỉ đã khai khi nó chỉ nghe ở đó.
+func LocalAddr(host string, port int) string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// ServerAddr đọc LocalAddr từ tệp cấu hình, rỗng khi không đọc được hay tệp không khai cổng.
+func ServerAddr(path string) string {
+	var cfg struct {
+		Host string `yaml:"host"`
+		Port int    `yaml:"port"`
+	}
+	if path == "" || Read(path, &cfg) != nil || cfg.Port <= 0 {
+		return ""
+	}
+	return LocalAddr(cfg.Host, cfg.Port)
+}
+
 // families là các họ khoá nhà cung cấp, theo đúng bảng v8KeyFamilies của máy
 // chủ: tên khối khuôn cũ và tên nhóm dưới "api-keys" của khuôn mới.
 var families = []struct{ old, current string }{
@@ -41,6 +66,7 @@ var families = []struct{ old, current string }{
 
 // moved là các khoá đơn plugin cần, đã dời vào một mục của khuôn mới.
 var moved = []struct{ section, key, old string }{
+	{"server", "host", "host"},
 	{"server", "port", "port"},
 	{"server", "tls", "tls"},
 	{"access", "api-keys", "api-keys"},

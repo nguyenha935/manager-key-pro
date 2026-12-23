@@ -186,10 +186,10 @@ func ClearFailureMark(db *store.DB, authID string) error {
 // VÌ SAO CẦN. Sàn ba mươi giây một mình đủ để chặn một người bấm làm mới liên
 // tục, nhưng KHÔNG đủ cho một credential thất bại mãi: vòng dò định kỳ năm
 // phút một lượt sẽ gọi lại nó mọi lượt, tức mười hai lần một giờ, cho một
-// đường chắc chắn không trả về gì. Đo trên máy thật: sáu credential codex đang
+// đường chắc chắn không trả về gì. Đo trên máy thật: vài credential codex đang
 // mang trạng thái error nằm đúng trong hình ấy.
 //
-// Đây cũng là chính cái luật em đã ghi vào gói này khi chép cách làm của
+// Đây cũng là chính cái luật đã ghi vào gói này khi chép cách làm của
 // 9router: một lần dò lỗi không được khuếch đại thành một loạt lời gọi vào nhà
 // cung cấp đang trả 429. Ghi mọi lần thử vào BẢNG là nửa đầu của luật ấy;
 // giãn khoảng nghỉ theo số lần thất bại là nửa còn lại.

@@ -95,7 +95,7 @@ func TestBanChupCredentialDongThuanSauKhiChot(t *testing.T) {
 	h.picked("r31", "codex:apikey:aaaa")
 	h.picked("r31", "gemini:oauth:bbbb")
 	h.chunk("r31", 0, frameStart(1000, 0))
-	h.chunk("r31", 1, frameText("chào Cậu"))
+	h.chunk("r31", 1, frameText("chào bạn"))
 	h.chunk("r31", 2, frameDelta(200))
 	h.chunk("r31", 3, frameStop)
 
@@ -122,7 +122,7 @@ func TestBanChupCredentialKhongBiLuotBanMuonDeLen(t *testing.T) {
 
 	h.picked("r32", "gemini:oauth:bbbb")
 	h.chunk("r32", 0, frameStart(1000, 0))
-	h.chunk("r32", 1, frameText("chào Cậu"))
+	h.chunk("r32", 1, frameText("chào bạn"))
 	h.chunk("r32", 2, frameDelta(200))
 	h.chunk("r32", 3, frameStop)
 

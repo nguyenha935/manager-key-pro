@@ -129,7 +129,7 @@ const thủPhạmTràn = (pg) => pg.evaluate(() => {
 
 /* ghiChuDinh đo mọi .note đang hiện: khoảng cách tới khối hiện ngay trên và
  * ngay dưới nó trong cùng cha. Dưới 6px là dính liền, như ghi chú dưới bảng giá
- * Cậu chụp 2026-10-04. Trả kèm số ghi chú đã đo để phép kiểm không xanh rỗng. */
+ * người vận hành chụp 2026-10-04. Trả kèm số ghi chú đã đo để phép kiểm không xanh rỗng. */
 const ghiChuDinh = (pg) => pg.evaluate(() => {
   const hien = e => e && e.offsetParent !== null && e.getBoundingClientRect().height > 0;
   const ke = (e, buoc) => { let x = e[buoc]; while (x && !hien(x)) x = x[buoc]; return x; };
@@ -147,7 +147,7 @@ const ghiChuDinh = (pg) => pg.evaluate(() => {
 
 /* bangPhien đo bảng phiên đăng nhập (bảng có cột "Thiết bị"): khung có cuộn
  * ngang không, ô nào vượt mép phải khung, và còn ô nào in chuỗi User-Agent thô.
- * Cậu báo 2026-10-05: cột cuối bị cắt khi có địa chỉ IPv6 (đo 1052px nội dung
+ * Người vận hành báo 2026-10-05: cột cuối bị cắt khi có địa chỉ IPv6 (đo 1052px nội dung
  * trong khung 992px; ở 430px khuất 672px). */
 const bangPhien = (pg, chon) => pg.evaluate(chon => {
   const tbl = [...document.querySelectorAll(chon)].find(t => [...t.querySelectorAll('th')].some(th => th.textContent.trim() === 'Thiết bị'));
@@ -414,7 +414,7 @@ ok('bỏ đánh dấu thì model ấy rời bảng', !sauBỏ.includes('gpt-chat
 // Mọi phép đo dưới đây chỉ nhìn NGUỒN THỬ do chính cảnh này thêm: bản sao dữ
 // liệu mang theo nguồn riêng của bản thật (từ 2026-10-18 có nguồn Voyage), nên
 // đếm cả bảng là đo dữ liệu chứ không đo trang.
-/* BẢNG MODEL KIỂU CPA CỦA NGUỒN DECISION (Cậu yêu cầu 2026-11-24: ô chữ cũ
+/* BẢNG MODEL KIỂU CPA CỦA NGUỒN DECISION (người vận hành yêu cầu 2026-11-24: ô chữ cũ
  * đòi cú pháp "tên = bí danh" nên không ai đặt được bí danh).
  *
  * Thêm một nguồn thử bằng bảng: hai model, một có bí danh; thêm rồi bỏ một hàng
@@ -1007,7 +1007,7 @@ if (oTong) {
      JSON.stringify(duoi));
   ok('hàng dưới ngắn, không bị đẩy dài ra', duoi.length <= 34,
      JSON.stringify(duoi) + ' dài ' + duoi.length);
-  /* PHẦN ĐỆM KHÔNG CÒN Ở HÀNG DƯỚI. Cậu chốt đưa nó lên dòng trên, ngay sau
+  /* PHẦN ĐỆM KHÔNG CÒN Ở HÀNG DƯỚI. Người vận hành chốt đưa nó lên dòng trên, ngay sau
    * số Tổng token, vì nó là thứ đẩy hàng dưới dài ra: đo được 29 ký tự trong
    * một ô rộng 214px. */
   ok('hàng dưới KHÔNG còn phần đệm', !duoi.includes('↻') && !duoi.includes('('),
@@ -1156,7 +1156,7 @@ if (oDem.khong) {
      oDem.cungMotDong, 'chồng dọc: ' + oDem.cungMotDong);
   ok('phần đệm vẽ BÊN PHẢI số tổng',
      oDem.demBenPhai, 'bên phải: ' + oDem.demBenPhai);
-  /* Cậu chốt: giữ nguyên màu và độ dày chữ. Thứ quyết định hai điều ấy là lớp
+  /* Người vận hành chốt: giữ nguyên màu và độ dày chữ. Thứ quyết định hai điều ấy là lớp
    * `.two small`, nên phần đệm phải còn là một <small> nằm trong .two, không
    * được nhập vào <b> của số tổng. */
   ok('phần đệm giữ nguyên màu và độ dày, tức vẫn là <small> của .two',
@@ -1329,7 +1329,7 @@ ok('phần đệm cũng có chữ giải thích trong title',
    /title="Đệm dùng lại [^"]*Đệm ghi mới /.test(veThu.demCaHai),
    JSON.stringify(veThu.demCaHai));
 /* Và không hình dạng nào được dài tới mức bị .two small cắt mất chữ: lớp ấy có
- * max-width 200px với text-overflow ellipsis, tức đúng cái Cậu đã thấy bị cắt. */
+ * max-width 200px với text-overflow ellipsis, tức đúng cái người vận hành đã thấy bị cắt. */
 ok('không hình dạng nào dài quá trần bị cắt',
    Object.values(veThu).every(v => chuTran(v).length <= 34),
    JSON.stringify(Object.values(veThu).map(v => chuTran(v).length)));
@@ -1342,9 +1342,9 @@ ok('hàng dưới ngắn hơn hẳn sau khi phần đệm rời đi',
 
 /* CỘT VÀO phải viết phần đệm CÙNG MỘT KIỂU với cột Tổng token.
  *
- * Cậu chỉ ra: cột này vẫn dịch thành "gồm 6.528 đệm" trong khi cột bên cạnh đã
- * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và khi sửa cột kia em
- * không đi tìm chỗ nào khác cũng vẽ phần đệm. */
+ * Người vận hành chỉ ra: cột này vẫn dịch thành "gồm 6.528 đệm" trong khi cột bên cạnh đã
+ * dùng dấu ↻. Hai dòng mã giống hệt nhau ở hai tệp, và lần sửa cột kia
+ * không tìm chỗ nào khác cũng vẽ phần đệm. */
 const oVao = await page.evaluate(() => {
   const ths = [...document.querySelectorAll('#log-rows table thead th')];
   const i = ths.findIndex(t => t.innerText.trim().toLowerCase() === 'vào');
@@ -1533,7 +1533,7 @@ await page.keyboard.press('Escape');
 await page.waitForTimeout(800);
 
 // ---------------------------------------------- modal: một nguồn cho tiền và kết quả
-/* Cậu chỉ ra modal của request 9e385392: request "Thất bại", lượt gọi duy nhất
+/* Người vận hành chỉ ra modal của một request thật: request "Thất bại", lượt gọi duy nhất
  * "Thành công", chi phí $0,043836 mà cột Chi phí của lượt gọi toàn $0, lý do
  * thu nằm ở dòng chốt thứ hai mà modal không hiện, và chữ "Gửi nhà cung cấp"
  * đứng trước tên model thật. Mọi phép kiểm dưới đây đọc CHỮ ĐÃ VẼ: lỗi cũ nằm
@@ -1746,7 +1746,7 @@ await page.waitForTimeout(2000);
 /* BẢNG GIÁ CỦA MODEL GIỮ GIÁ GỐC, KHÔNG NHÂN HỆ SỐ NÀO.
  *
  * Một model đi qua nhiều credential, nên hệ số của nhà cung cấp hay credential
- * chỉ nhân vào lượt đi qua đúng đối tượng mang nó (Cậu chốt 2026-09-27). Bản
+ * chỉ nhân vào lượt đi qua đúng đối tượng mang nó (người vận hành chốt 2026-09-27). Bản
  * trước nhân giá model với hệ số nhà cung cấp ở cột Provider. */
 const giaGoc = await page.evaluate(async () => {
   const rows = (await apiGet('/pricing/effective')).rows || [];
@@ -1765,7 +1765,7 @@ console.log('    có nhãn bên thứ ba:', badge.benThuBa);
 
 /* ---------------------------------------------- tên gọi khác: bỏ là mất, sửa được
  *
- * Cậu báo 2026-10-04: bỏ một tên gọi khác thì nó không mất mà hiện thành hàng
+ * Người vận hành báo 2026-10-04: bỏ một tên gọi khác thì nó không mất mà hiện thành hàng
  * "đã bỏ", và không hàng nào sửa được dù thiết kế ghi "sửa được và bỏ được".
  * Bia mộ là trí nhớ của lượt đồng bộ, không phải một tên gọi khác, nên máy chủ
  * không trả nó nữa. Chốt này hỏi cả API lẫn chữ đã vẽ, rồi đi trọn một vòng
@@ -1888,7 +1888,7 @@ if (!mau || !dichCoGia) {
  * Đây là chốt cho lỗi nặng nhất của đợt này: hai nút Lưu trong tab Nhà cung
  * cấp của một key cùng gọi một hàm, nên bấm Lưu ở khối Danh sách cho phép gửi
  * {"bindings":[]} và XOÁ SẠCH ràng buộc credential của key. Đo được trên bản
- * sao dữ liệu thật: Cậu lưu ba lần, sổ thao tác ghi cả ba lần, bảng ràng buộc
+ * sao dữ liệu thật: người vận hành lưu ba lần, sổ thao tác ghi cả ba lần, bảng ràng buộc
  * vẫn rỗng.
  *
  * Chốt này không hỏi "có nút không" mà hỏi "bấm vào thì gửi gì lên", vì chính
@@ -2632,7 +2632,7 @@ if (!góiNgừng) {
      !!bảngBán && !bảngBán.dòng.some(d => d.includes(góiNgừng.name)),
      JSON.stringify(bảngBán && bảngBán.cột));
 
-  /* HỘP SỬA GÓI NÓI ĐÚNG ĐIỀU SẼ XẢY RA (Cậu chốt 2026-10-05): chỉ đổi phần
+  /* HỘP SỬA GÓI NÓI ĐÚNG ĐIỀU SẼ XẢY RA (người vận hành chốt 2026-10-05): chỉ đổi phần
    * trưng bày thì nút là "Lưu" và gói giữ nguyên mã; đổi nội dung thì cảnh báo
    * hiện ra và nút nói tạo gói mới. Bấm và gõ thật vào ô, không gọi hàm của
    * trang: thứ cần đo là cái người vận hành thấy khi tay chạm vào. */
@@ -2707,7 +2707,7 @@ if (!góiNgừng) {
 /* TẠO KEY PHẢI ĐI HẾT ĐƯỜNG CỦA NGƯỜI BẤM: mở hộp thoại, điền, bấm nút.
  *
  * Ngày 2026-09-25 tạo key hỏng ở mọi cách chọn gói: máy chủ đòi gói đi cùng
- * POST /keys (commit 38a65ac, 2026-09-20) mà hộp thoại vẫn gửi gói ở lời gọi
+ * POST /keys mà hộp thoại vẫn gửi gói ở lời gọi
  * thứ hai, nên lời gọi đầu luôn bị từ chối. Phép kiểm phía API xanh suốt năm
  * ngày vì không phép kiểm nào bấm hộp thoại. Chạy trên bản sao dữ liệu nên key
  * sinh ra ở đây không chạm tệp thật. */
@@ -2928,7 +2928,7 @@ ok('nút Lưu gửi cả hai cài đặt mới lên máy chủ',
 /* Ô BÍ MẬT PHẢI TỰ SINH ĐƯỢC, ĐỌC ĐƯỢC, VÀ ĐI LÊN MÁY CHỦ.
  *
  * Đo trên ô bí mật NẠP VÍ: ô bí mật đăng nhập đã bỏ cùng đường đăng nhập chờ
- * bot ngoài (Cậu chốt 2026-10-04), còn bộ Tự sinh + Sao chép vẫn là một khối
+ * bot ngoài (người vận hành chốt 2026-10-04), còn bộ Tự sinh + Sao chép vẫn là một khối
  * dùng chung nên phép đo giữ nguyên.
  *
  * Người vận hành không nên phải tự nghĩ ra một chuỗi bí mật. Ba điều dễ hỏng
@@ -2981,7 +2981,7 @@ if (oBiMatDo.khong) {
      'gửi ' + String((thanBiMat || {}).telegram_webhook_secret || '').length + ' ký tự');
 }
 
-/* SỔ THAO TÁC NÓI KHOÁ CÀI ĐẶT NÀO ĐÃ ĐỔI (Cậu yêu cầu 2026-10-06).
+/* SỔ THAO TÁC NÓI KHOÁ CÀI ĐẶT NÀO ĐÃ ĐỔI (người vận hành yêu cầu 2026-10-06).
  *
  * Bấm Lưu thật trên tab Cài đặt sau khi đổi ba ô: công tắc chỉ nhận người được
  * mời, ô bí mật nạp ví, và ô header IP mang một chuỗi dài không có chỗ ngắt.
@@ -3198,7 +3198,7 @@ ok('trang danh sách key có tab trạng thái', tabKey.length >= 2, JSON.string
 ok('tab đầu là Tất cả', tabKey.length > 0 && tabKey[0].startsWith('Tất cả'),
    JSON.stringify(tabKey[0] || ''));
 
-/* DANH TÍNH TELEGRAM THAY CHO MÃ SỐ. Cậu báo 2026-10-05: trang quản lý chỉ hiện
+/* DANH TÍNH TELEGRAM THAY CHO MÃ SỐ. Người vận hành báo 2026-10-05: trang quản lý chỉ hiện
  * mã số Telegram, khó biết ai với ai. mkpdev gắn cho user thử danh tính
  * @MKP_UI_TG (tên "Người Thử") trong bản sao. Bốn chỗ: cột chủ key, danh sách
  * người dùng, ô tìm, trang chi tiết. */
@@ -3263,7 +3263,7 @@ if (!USER_TG) {
 }
 
 // ---------------------------------------------- hạn dùng gói trên trang key
-/* HẠN DÙNG CỦA GÓI (Cậu báo 2026-10-05): gói chu kỳ có thời hạn bán ra là
+/* HẠN DÙNG CỦA GÓI (người vận hành báo 2026-10-05): gói chu kỳ có thời hạn bán ra là
  * dùng mãi, thẻ gói không ghi hạn dùng, và "Dời hạn dòng này" trả "không tìm
  * thấy". Khối này đi đúng đường người vận hành: gắn một gói tự đặt, đặt lại
  * mỗi ngày, hạn 3 ngày, qua hộp Gắn thêm gói; đọc thẻ; đổi hạn bằng nút trên
@@ -3726,6 +3726,16 @@ await page.waitForTimeout(2000);
 const tranSys = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 ok('màn hẹp 430px: trang Hệ thống không tràn ngang', tranSys <= 2, `(tràn ${tranSys}px)`);
 await page.screenshot({ path: `${OUT}/07-hep-he-thong.png`, fullPage: true });
+/* Hướng dẫn công bố nằm trong các khối gập, nên phải mở hết ra mới đo được: địa chỉ dài
+ * không có chỗ ngắt trong một khối đang đóng từng làm trang tràn 267px. */
+await page.evaluate(() => sysTabPick('portal'));
+await page.waitForTimeout(2000);
+const tranHD = await page.evaluate(() => {
+  const g = [...document.querySelectorAll('details.guide')];
+  g.forEach(d => { d.open = true; });
+  return { khoi: g.length, tran: document.documentElement.scrollWidth - innerWidth };
+});
+ok('màn hẹp 430px: mở hết hướng dẫn công bố vẫn không tràn ngang', tranHD.khoi > 0 && tranHD.tran <= 2, JSON.stringify(tranHD));
 
 await p2.setViewportSize({ width: 430, height: 900 });
 await p2.reload({ waitUntil: 'networkidle' });
@@ -3782,7 +3792,7 @@ if (!KEY_THU) {
      * đầu bảng rồi đòi nó khác 0 là phép kiểm nói dối tuỳ dòng đầu của lần
      * chạy. Nhưng lọc dòng theo chính "tách khoản khác 0" thì lại luôn xanh.
      *
-     * Lỗi Cậu chỉ ra có hình dạng riêng: TỔNG ĐÚNG mà TÁCH KHOẢN BẰNG 0. Nên
+     * Lỗi người vận hành chỉ ra có hình dạng riêng: TỔNG ĐÚNG mà TÁCH KHOẢN BẰNG 0. Nên
      * dòng được chọn theo con số TỔNG ở dòng trên, rồi mới hỏi dòng dưới. */
     const soCua = t => Number(String(t).replace(/[^\d]/g, '') || 0);
     /* KHOANH VÙNG BẢNG LOG. Trang nay có hai bảng, và bảng theo model của khối
@@ -3821,7 +3831,7 @@ if (!KEY_THU) {
   console.log('    khối Hạn mức đã dùng:', JSON.stringify(sau.chuKhoiDung.replace(/\n/g, ' ').slice(0, 120)));
   console.log('    một dòng log:', JSON.stringify(sau.dongToken.replace(/\n/g, ' ').slice(0, 90)));
   ok('dán key xong thì có thẻ key', sau.coTheKey);
-  /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ Cậu
+  /* Khối Hạn mức đã dùng, CÙNG dữ liệu với trang quản trị, trừ hai thứ người vận hành
    * chốt bỏ: bảng nhà cung cấp (theo credential), và dải chọn nhóm. */
   ok('có khối Hạn mức đã dùng', sau.coKhoiDung);
   /* Sáu ô từ 2026-09-26: thêm ô Stream canceled cạnh ô Lỗi, trên cả hai
@@ -3843,7 +3853,7 @@ if (!KEY_THU) {
    * tràn track ở 430px. Bản thiết kế cố ý KHÔNG dùng nó. */
   ok('KHÔNG hồi sinh lớp .kpi', !sau.dungLopKpiChet);
   ok('có bảng log của key', sau.coBangLog);
-  /* Chốt này canh đúng lỗi Cậu chỉ ra: bảng log phải đọc được vào và ra, không
+  /* Chốt này canh đúng lỗi người vận hành chỉ ra: bảng log phải đọc được vào và ra, không
    * phải in ra ↓0 / ↑0 dưới một con số tổng đúng. */
   if (sau.dongToken === '') {
     console.log('    bỏ qua chốt tách khoản: bản sao không có dòng log nào đã chốt');
@@ -3898,7 +3908,7 @@ if (!KEY_THU) {
   });
   ok('dải báo ngay dưới thẻ key không dính thẻ', daiBao !== null && daiBao >= 8, '(đo ' + daiBao + 'px)');
 
-  /* THẺ THÔNG TIN KEY trên trang kiểm tra key: Cậu báo trang này thiếu model
+  /* THẺ THÔNG TIN KEY trên trang kiểm tra key: người vận hành báo trang này thiếu model
    * được phép và các giới hạn của key. Khách chưa đăng nhập thì không có lời
    * mời mở trang quản lý key. */
   const tt = await p2.evaluate(() => ({
@@ -3907,7 +3917,7 @@ if (!KEY_THU) {
     moiMo: /Đây là key của bạn/.test((document.querySelector('#check-out') || {}).innerText || ''),
   }));
   // "Hạn key", không còn "Hạn dùng": hạn dùng là của từng gói, ở thẻ gói
-  // (Cậu chốt 2026-10-05).
+  // (người vận hành chốt 2026-10-05).
   ok('trang kiểm tra key có thẻ thông tin key đủ model, tốc độ, IP, nhà cung cấp, hạn key',
      tt.the && ['model được phép', 'giới hạn tốc độ', 'ip được phép', 'nhà cung cấp', 'hạn key'].every(x => tt.muc.includes(x)), JSON.stringify(tt.muc));
   ok('khách kiểm key KHÔNG được mời mở trang quản lý key', !tt.moiMo);
@@ -3915,7 +3925,7 @@ if (!KEY_THU) {
 
 /* ===== THANH ĐIỀU HƯỚNG ĐIỆN THOẠI, CHƯA ĐĂNG NHẬP =====
  *
- * Cậu báo 2026-10-03: menu Kiểm tra key / Đăng nhập trên điện thoại bị cắt,
+ * Người vận hành báo 2026-10-03: menu Kiểm tra key / Đăng nhập trên điện thoại bị cắt,
  * vuốt thì cả vùng menu trôi mọi chiều. Đo trước khi sửa ở 390px: vùng tab
  * 85px cho 199px nội dung, tab Đăng nhập nằm hẳn ngoài màn hình, hàng tab cuộn
  * dọc được 1px. */
@@ -3935,7 +3945,7 @@ if (!KEY_THU) {
 
 /* ===== NÚT TELEGRAM: MỘT KHỐI CHO ĐĂNG NHẬP VÀ ĐĂNG KÝ =====
  *
- * Cậu báo 2026-10-04: bấm Start rồi mà không đăng nhập được, một lỗi chớp qua
+ * Người vận hành báo 2026-10-04: bấm Start rồi mà không đăng nhập được, một lỗi chớp qua
  * không kịp đọc, trang Đăng ký không có nút như trang Đăng nhập, và có hai hệ
  * khác nhau. mkpdev chạy bot giả nên nút luôn hiện; window.open bị thay bằng
  * một cửa sổ giả để phép soi không ra mạng. */
@@ -3966,7 +3976,7 @@ if (!KEY_THU) {
   });
   /* Hai lượt hỏi đầu bị trả 429, như khi chạm trần tần suất: trang phải CHỜ
    * TIẾP. Bản trước bỏ cuộc ở lỗi đầu tiên và hiện một thông báo 5 giây, đúng
-   * cái lỗi chớp qua Cậu không kịp đọc. Máy chủ đã tách lượt hỏi khỏi xô đăng
+   * cái lỗi chớp qua người vận hành không kịp đọc. Máy chủ đã tách lượt hỏi khỏi xô đăng
    * nhập, nên không ép 429 thì phép soi không bao giờ đi qua nhánh này. */
   let bi429 = 0;
   await pt.route('**/auth/telegram/poll*', route => {
@@ -3995,7 +4005,7 @@ if (!KEY_THU) {
 
 /* ===== MÃ GIỚI THIỆU BẮT BUỘC: CHẶN TRƯỚC NÚT ĐĂNG KÝ =====
  *
- * Cậu báo 2026-10-06: bật "chỉ nhận đăng ký qua liên kết giới thiệu" mà nút
+ * Người vận hành báo 2026-10-06: bật "chỉ nhận đăng ký qua liên kết giới thiệu" mà nút
  * Telegram vẫn đăng ký được, sinh một tài khoản chờ duyệt rồi báo lỗi. Khối này
  * TỰ BẬT cờ trên bản sao (không dựa vào cấu hình bản sao đang mang), soi trang
  * Đăng ký, rồi trả cờ về như cũ. window.open được thay như khối trên, và hai câu
@@ -4364,7 +4374,7 @@ if (!USER_THU || !PASS_THU) {
 
   /* ===== TRANG NGƯỜI DÙNG ĐÃ ĐĂNG NHẬP: ĐỦ THÔNG TIN KEY =====
    *
-   * Cậu báo 2026-10-03: đăng nhập rồi thì không kiểm key được nữa; trang Key
+   * Người vận hành báo 2026-10-03: đăng nhập rồi thì không kiểm key được nữa; trang Key
    * thiếu biểu đồ và giới hạn; danh sách key ở trang chủ không có gói, hạn mức
    * còn lại hay giới hạn model. */
   await p3.evaluate(() => go('home'));
@@ -4388,7 +4398,7 @@ if (!USER_THU || !PASS_THU) {
   ok('trang chủ: mỗi key một thẻ, thẻ nào cũng có gói và giới hạn model',
      nha.soThe === nha.soKey && nha.soThe > 0 && nha.coGoi === nha.soThe && nha.coModel === nha.soThe, JSON.stringify(nha));
   ok('trang chủ: key có gói thì thẻ có thanh hạn mức', nha.coDongHanMuc === nha.coGoiThat, JSON.stringify(nha));
-  /* Cậu chốt 2026-10-03: trang chủ GIỮ hai biểu đồ cũ (Token theo thời gian,
+  /* Người vận hành chốt 2026-10-03: trang chủ GIỮ hai biểu đồ cũ (Token theo thời gian,
    * Request). Khối Hạn mức đã dùng chỉ ở trang kiểm tra key và trang Key. */
   ok('trang chủ: giữ hai biểu đồ cũ, không có khối Hạn mức đã dùng', nha.soBieuDoCu === 2 && !nha.khoiDung, JSON.stringify(nha));
 
@@ -4561,7 +4571,7 @@ if (!USER_THU || !PASS_THU) {
   await pg.close();
 }
 
-/* TRANG KEY: TAB HẠN MỨC VÀ TAB TỔNG QUAN (Cậu báo 2026-12-20).
+/* TRANG KEY: TAB HẠN MỨC VÀ TAB TỔNG QUAN (người vận hành báo 2026-12-20).
  *
  * Bấm như người vận hành: Nạp thêm phải nâng trần, ô trống thì giữ hộp mở; mở
  * thẳng trang key vẫn phải có danh mục gói; tắt một dòng thì dòng còn trên trang

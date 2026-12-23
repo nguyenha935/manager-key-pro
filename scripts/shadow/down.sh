@@ -4,11 +4,6 @@
 # DỪNG BẰNG PID, KHÔNG BẰNG MẪU DÒNG LỆNH. Bản trước dùng `pkill -f` trên máy
 # đang phục vụ thật, tức giết mù bằng một chuỗi không biết tiến trình nào là bản
 # bóng và tiến trình nào là dịch vụ thật.
-#
-# Lần cliproxyapi.service dừng 9 phút 39 giây lúc 18:39 ngày 2026-09-15 KHÔNG do
-# lệnh này: một phiên khác đang phát hành kiro 0.9.2, đã sao lưu lúc 18:30 và
-# ghi .so mới lúc 18:37:57, rồi dịch vụ lên lại lúc 18:48:55 với đúng bản đó.
-# Bằng chứng trong README. Cái bẫy vẫn phải bỏ, nhưng nó chưa gây mất dịch vụ.
 set -uo pipefail
 ROOT="${SHADOW_ROOT:-/tmp/mkp-shadow}"
 PIDFILE="$ROOT/shadow.pid"

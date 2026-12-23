@@ -6,7 +6,7 @@
 // openai-compatibility trỏ 127.0.0.1:9. Khoá đều là chữ giả. Không lưu nguồn
 // nào: chỉ mở form, chọn, đọc lại DOM.
 //
-// Hỏi đúng những điều đã hỏng trên bản dedc094:
+// Hỏi đúng những điều đã hỏng trên bản trước:
 //  - chọn một nhà có sẵn thì Base URL và giao thức được điền (trước: không gì);
 //  - cây mượn khoá chỉ cho một nhóm, và nhóm hiện địa chỉ thật của nó;
 //  - để trống Base URL mà mượn khoá thì trang nói địa chỉ sẽ gọi;

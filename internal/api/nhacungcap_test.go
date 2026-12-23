@@ -27,7 +27,7 @@ func bangNhaCungCap(t *testing.T, app *App, query string) ([]usage.Row, []creden
 	return out.Rows, out.Providers
 }
 
-// TestBangNhaCungCapCungTapVoiBangChung canh luật Cậu chốt 2026-09-30: bảng nhà
+// TestBangNhaCungCapCungTapVoiBangChung canh luật người vận hành chốt 2026-09-30: bảng nhà
 // cung cấp của trang Tổng quan nói về ĐÚNG tập request của bảng chung. Bản trước
 // tự hỏi "năm phút gần nhất" và bỏ qua bộ lọc, nên xem một ngày thì bảng chung
 // có credential chạy hai giờ trước còn bảng nhà cung cấp không có, và lọc theo

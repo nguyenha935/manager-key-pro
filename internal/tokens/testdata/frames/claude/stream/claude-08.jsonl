@@ -1,4 +1,4 @@
-{"message":{"content":[],"id":"msg_01tMdw3hRmYNwANUhCfEYFm6Jr","model":"claude-opus-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":54636,"output_tokens":0}},"type":"message_start"}
+{"message":{"content":[],"id":"msg_00000000000000000000000000","model":"claude-opus-5","role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":{"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"input_tokens":54636,"output_tokens":0}},"type":"message_start"}
 {"type":"ping"}
 {"content_block":{"signature":"","thinking":"","type":"thinking"},"index":0,"type":"content_block_start"}
 {"delta":{"thinking":"xxx","type":"thinking_delta"},"index":0,"type":"content_block_delta"}
@@ -459,7 +459,7 @@
 {"delta":{"text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"text_delta"},"index":1,"type":"content_block_delta"}
 {"delta":{"text":"xxxxxxxxxxxxxxxxxx","type":"text_delta"},"index":1,"type":"content_block_delta"}
 {"index":1,"type":"content_block_stop"}
-{"content_block":{"id":"toolu_15262ea1d35043beb290660c","input":{},"name":"Bash","type":"tool_use"},"index":2,"type":"content_block_start"}
+{"content_block":{"id":"toolu_000000000000000000000000","input":{},"name":"Bash","type":"tool_use"},"index":2,"type":"content_block_start"}
 {"delta":{"partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"input_json_delta"},"index":2,"type":"content_block_delta"}
 {"delta":{"partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"input_json_delta"},"index":2,"type":"content_block_delta"}
 {"delta":{"partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","type":"input_json_delta"},"index":2,"type":"content_block_delta"}

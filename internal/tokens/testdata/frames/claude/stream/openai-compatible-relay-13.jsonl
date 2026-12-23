@@ -1,4 +1,4 @@
-{"type":"message_start","message":{"id":"chatcmpl-e4c95095-75f2-98a9-adce-86e883b90433","type":"message","role":"assistant","model":"qwen3.8-max-0902","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":40544,"output_tokens":0}}}
+{"type":"message_start","message":{"id":"chatcmpl-00000000-0000-0000-0000-000000000000","type":"message","role":"assistant","model":"qwen3.8-max-0902","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":40544,"output_tokens":0}}}
 {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
 {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"xxx"}}
 {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"xxxxxxxx"}}
@@ -472,8 +472,8 @@
 {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"xxxxxxxx"}}
 {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"xx"}}
 {"type":"content_block_stop","index":0}
-{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_93503c64e47c4ca7b7e7e48a","name":"WebFetch","input":{}}}
-{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call_bf73339ff51347b199edacba","name":"Bash","input":{}}}
+{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call_000000000000000000000000","name":"WebFetch","input":{}}}
+{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"call_000000000000000000000000","name":"Bash","input":{}}}
 {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
 {"type":"content_block_stop","index":1}
 {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}

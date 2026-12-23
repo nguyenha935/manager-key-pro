@@ -145,6 +145,7 @@ type Server struct {
 	// tình trạng và đường đóng cổng vẫn có thể chạm vào cùng lúc.
 	mu     sync.RWMutex
 	tunnel *Tunnel
+	đóng   bool // cổng đã đóng, không nhận đường hầm mới
 
 	// chếĐộBot, bot và dừngBot giữ webhook của bot Telegram: xem telegrambot.go.
 	chếĐộBot string
@@ -254,7 +255,7 @@ func (s *Server) routes() *http.ServeMux {
 	// Nút Telegram: xin vé là một lượt đăng nhập nên chịu trần của nhóm xác
 	// thực. Lượt hỏi "xong chưa" có nhóm đếm RIÊNG: trang hỏi mỗi hai giây, nên
 	// chung xô 10 lượt một phút với đăng nhập thì tới giây thứ 20 lượt hỏi bị
-	// chặn, trang thôi chờ và hiện một thông báo 5 giây rồi tắt - đúng lỗi Cậu
+	// chặn, trang thôi chờ và hiện một thông báo 5 giây rồi tắt - đúng lỗi người vận hành
 	// báo 2026-10-04.
 	mux.HandleFunc("POST /auth/telegram/start", s.chặnXácThực(s.telegramStart))
 	mux.HandleFunc("GET /auth/telegram/poll", s.chặnNhóm("tg-poll", settingTelegramPollRPM,
@@ -449,6 +450,9 @@ func (s *Server) Close() error {
 	if s == nil || s.http == nil {
 		return nil
 	}
+	s.mu.Lock()
+	s.đóng = true
+	s.mu.Unlock()
 	s.currentTunnel().Stop()
 	if s.dừngBot != nil {
 		close(s.dừngBot)

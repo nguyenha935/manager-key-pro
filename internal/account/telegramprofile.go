@@ -10,7 +10,7 @@ import (
 // TelegramProfile là danh tính Telegram của một tài khoản đã gắn: tên hiện và
 // @username, để màn hình nói được "đây là ai" thay cho một con số.
 //
-// Không lưu ảnh đại diện: Cậu chốt 2026-10-05 không tốn chỗ cho ảnh.
+// Không lưu ảnh đại diện: người vận hành chốt 2026-10-05 không tốn chỗ cho ảnh.
 type TelegramProfile struct {
 	TelegramID int64
 	Username   string // không có @, rỗng khi người ấy chưa đặt username

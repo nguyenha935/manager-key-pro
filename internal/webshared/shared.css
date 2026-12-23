@@ -487,8 +487,8 @@ ul.tried li,ol.steps li,ul.steps li{margin:3px 0;word-break:break-word}
 .bad-text{color:var(--bad)}
 details.guide{border:1px solid var(--line);border-radius:10px;background:var(--paper)}
 details.guide summary{cursor:pointer;padding:10px 14px;font-weight:600;font-size:13px}
-details.guide .guide-body{padding:0 14px 12px;font-size:12.5px;line-height:1.55}
+details.guide .guide-body{padding:0 14px 12px;font-size:12.5px;line-height:1.55;overflow-wrap:anywhere}
 details.guide .guide-body p{margin:8px 0}
-.guide-intro p{margin:0 0 8px;font-size:12.5px;line-height:1.55}
+.guide-intro p{margin:0 0 8px;font-size:12.5px;line-height:1.55;overflow-wrap:anywhere}
 .snip{margin:6px 0}
 .snip-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:var(--text-tertiary);margin-bottom:4px}

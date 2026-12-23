@@ -7,8 +7,8 @@ import "fmt"
 // Bản trước lưu cửa sổ đang chạy thành hai cột cycle_start và cycle_end, và một
 // hàm riêng phải chạy để đẩy chúng tới. Ai quên gọi hàm đó trước khi đọc thì
 // một gói vừa qua ranh giới bị coi là cạn sạch. Đường quản trị có gọi, đường
-// request thì không, nên đo được 57 lần từ chối oan trên cả ba key dùng gói
-// chu kỳ, mỗi lần đều nằm ngay sau một ranh giới.
+// request thì không, nên đo được nhiều lần từ chối oan trên key dùng gói chu
+// kỳ, mỗi lần đều nằm ngay sau một ranh giới.
 //
 // Ở đây cửa sổ đang chạy là một HÀM THUẦN của (mốc neo, độ dài, bây giờ). Nó
 // không thể cũ, vì không có gì được nhớ. Phần đã dùng vẫn lưu thành số cho rẻ,

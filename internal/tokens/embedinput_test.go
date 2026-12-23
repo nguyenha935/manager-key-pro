@@ -15,7 +15,7 @@ func TestDoChuEmbeddingBoKhungJSON(t *testing.T) {
 		body        string
 		chars, byts int64
 	}{
-		// Đúng khuôn lượt c6e12c16: khung chiếm gần hết thân.
+		// Đúng khuôn một lượt thật: khung chiếm gần hết thân.
 		{"một câu", `{"model":"Gemini Embedding 2","input":"xin chào"}`, 8, 9},
 		{"nhiều câu", `{"model":"m","input":["xin chào","ạ"]}`, 9, 12},
 		{"mảng token", `{"model":"m","input":[101,2023,102]}`, 14, 14},

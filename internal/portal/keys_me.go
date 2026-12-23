@@ -753,7 +753,7 @@ func (s *Server) ghiLượtMua(m lượtMua) (keys.Key, string, error) {
 		if m.kiểu == orderNewKey {
 			// GÓI GIEO TRỌN BỘ PRESET VÀO KEY MỚI, không chỉ model và rpm.
 			//
-			// Mục tiêu Cậu chốt: user không tạo được key, nên gói là nơi đặt sẵn
+			// Mục tiêu người vận hành chốt: user không tạo được key, nên gói là nơi đặt sẵn
 			// mọi quyền hạn mà admin vốn cài tay cho từng key. Bản trước chỉ chép
 			// hai trường, nên một gói khai chế độ log hay cách gán credential thì
 			// key sinh ra vẫn mang mặc định của hệ.

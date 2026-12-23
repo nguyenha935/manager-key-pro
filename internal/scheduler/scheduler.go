@@ -692,7 +692,7 @@ func candidateMatches(candidateID, accountRef, provider string) bool {
 // credential-id rỗng nghĩa là mục đó nói về CẢ nhà cung cấp.
 //
 // Tách bằng dấu hai chấm ĐẦU TIÊN: id credential của máy chủ có dạng
-// "claude:apikey:8da3a8c3" — chính nó chứa nhiều dấu hai chấm, nên tách từ
+// "claude:apikey:0a1b2c3d" — chính nó chứa nhiều dấu hai chấm, nên tách từ
 // phải sang là cắt sai.
 // splitProviderEntry uỷ quyền cho plans.SplitRef, nơi giữ định nghĩa duy nhất
 // của hình dạng mục danh sách cho phép. Giữ lại cái tên cũ ở đây vì nó là từ
