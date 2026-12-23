@@ -103,11 +103,11 @@ const modelRetry = 24 * time.Hour
 //
 // Nhịp retry dành cho model đang chờ và model hỏng vì KHOÁ (hết tiền, bị thu hồi): khoá
 // sống lại ở phía nhà cung cấp mà không ai báo cho plugin. Model hỏng vì lý do khác theo
-// modelRetry.
+// modelRetry. Hàng đang vắng mặt (seen_at = 0) không có đơn vị nào để gọi thử.
 func DueProbes(db *store.DB, kind string, now int64, retry time.Duration, limit int) ([][2]string, error) {
 	rows, err := db.SQL().Query(`
 		SELECT unit_id, model FROM extra_targets t
-		 WHERE kind = ? AND dialect <> '' AND enabled = 1
+		 WHERE kind = ? AND dialect <> '' AND enabled = 1 AND seen_at > 0
 		   AND ((state_at <= ? AND (state = ? OR (state = ? AND (http_status IN (401, 402, 403) OR NOT EXISTS (
 		           SELECT 1 FROM extra_protocols p
 		            WHERE p.kind = t.kind AND p.unit_id = t.unit_id AND p.model = t.model)))))
