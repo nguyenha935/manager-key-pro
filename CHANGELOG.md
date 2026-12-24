@@ -1,5 +1,22 @@
 # Nhật ký thay đổi
 
+## 1.6.0
+
+### Thêm
+
+- **Tiếng Trung giản thể và phồn thể** cho trang quản trị, trang người dùng, câu lỗi, tin của bot Telegram và nhật ký.
+  Có thêm trang giới thiệu tiếng Trung.
+- **Trang người dùng theo ngôn ngữ máy của khách.** Bật tắt ở Hệ thống · Cài đặt; bản cài mới bật sẵn, hệ đang chạy
+  giữ như cũ. Khách tự chọn trên trang thì lựa chọn ấy luôn thắng.
+
+### Đổi
+
+- **Trang quản trị theo ngôn ngữ đang chọn trong CPA** và đổi theo ngay, không cần tải lại. Nút EN / VI riêng của MKP
+  trên trang này đã bỏ. CPA để một thứ tiếng MKP không có thì trang hiện tiếng Anh.
+- **Nhật ký MKP ghi vào CPA theo ngôn ngữ mặc định của hệ**, trước đây luôn là tiếng Việt. Bản cài mới lấy ngôn ngữ
+  mặc định từ panel CPA ở lần đầu mở trang quản trị.
+- Trang người dùng đổi ngôn ngữ bằng ô chọn bốn thứ tiếng thay cho nút EN / VI.
+
 ## 1.5.0
 
 ### Thêm

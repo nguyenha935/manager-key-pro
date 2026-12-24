@@ -7,8 +7,13 @@
 (function (global) {
   'use strict';
 
-  // NGU là thứ tiếng của chính bản trang này; internal/ngonngu đổi nó ở bản tiếng Anh.
+  // NGU là thứ tiếng của chính bản trang này; internal/ngonngu đổi nó ở các bản kia.
   var NGU = 'vi';
+  function laHan() { return NGU.slice(0, 2) === 'zh'; }
+
+  // CAC_NGU là mọi thứ tiếng, mỗi tên viết bằng chính tiếng ấy: người cần đổi là người không
+  // đọc được trang đang mở.
+  var CAC_NGU = [['vi', 'Ti\u1ebfng Vi\u1ec7t'], ['en', 'English'], ['zh-CN', '简体中文'], ['zh-TW', '繁體中文']];
 
   // ----- Hàm nền dùng chung -------------------------------------------------
   //
@@ -28,18 +33,12 @@
     return h >= 24 && h % 24 === 0 ? fmtInt(h / 24) + ' ngày' : fmtInt(h) + ' giờ';
   }
 
-  // nutNgu là nút đổi thứ tiếng trên thanh điều hướng. Chữ của nó viết bằng thứ tiếng SẼ
-  // chuyển sang: người cần nút này là người không đọc được trang đang mở.
-  function nutNgu(cls) {
-    var sang = NGU === 'vi' ? 'en' : 'vi';
-    return '<button class="btn sm ghost nut-ngu' + (cls ? ' ' + cls : '') + '" onclick="chonNgu(\'' + sang + '\')" title="'
-      + (sang === 'en' ? 'English' : 'Ti\u1ebfng Vi\u1ec7t') + '">' + sang.toUpperCase() + '</button>';
-  }
-
   // cap viết hoa chữ cái đầu, bỏ qua thẻ và dấu đứng trước. Luật của dự án:
   // mọi câu hiển thị viết hoa chữ đầu.
   function cap(t) {
     t = String(t == null ? '' : t);
+    // Chữ Latin nằm giữa câu chữ Hán là tên model hay mã, không phải đầu câu.
+    if (laHan() && !/^[a-z]/.test(t)) return t;
     // Tiếng Anh không viết hoa danh từ sau một con số: "18 credentials".
     if (NGU !== 'vi' && /^\d/.test(t)) return t;
     return t.replace(/^([^A-Za-zÀ-ỹ<]*)([a-zà-ỹ])/, function (m, p, c) { return p + c.toUpperCase(); });
@@ -48,10 +47,14 @@
   // ngayThang viết ngày và tháng. Bản tiếng Anh ghi tên tháng: 05/04 với người đọc tiếng
   // Anh là hai ngày khác nhau tuỳ nước.
   function ngayThang(d) {
+    if (laHan()) return (d.getMonth() + 1) + '月' + d.getDate() + '日';
     return NGU === 'vi' ? pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1)
       : d.getDate() + ' ' + d.toLocaleDateString('en-US', { month: 'short' });
   }
-  function ngayDu(d) { return ngayThang(d) + (NGU === 'vi' ? '/' : ' ') + d.getFullYear(); }
+  function ngayDu(d) {
+    if (laHan()) return d.getFullYear() + '年' + ngayThang(d);
+    return ngayThang(d) + (NGU === 'vi' ? '/' : ' ') + d.getFullYear();
+  }
 
   function fmtShortDate(ts) {
     if (!ts) return '-';
@@ -849,7 +852,7 @@
     so: so,
     ngayThang: ngayThang,
     ngayDu: ngayDu,
-    nutNgu: nutNgu,
+    CAC_NGU: CAC_NGU,
     khoangGio: khoangGio,
     stackedBars: stackedBars,
     MICRO: MICRO,

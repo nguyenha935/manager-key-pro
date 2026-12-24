@@ -362,7 +362,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Các đường API mà plugin tự phục vụ nói bằng thứ tiếng chung của hệ, không theo
 	// trình duyệt: người gọi chúng là một chương trình.
 	if s.đườngCủaTrang(r) {
-		w.Header().Set(tiêuĐềNgữ, ngônNgữCủa(r))
+		w.Header().Set(tiêuĐềNgữ, s.ngônNgữCủa(r))
 	}
 	if !gatedByScreen(r) {
 		s.mux.ServeHTTP(w, r)
@@ -565,8 +565,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Cache-Control", "no-store")
 	thân, err := json.Marshal(body)
 	if err == nil {
-		if w.Header().Get(tiêuĐềNgữ) == ngonngu.Anh {
-			thân = ngonngu.JSON(thân)
+		if ngữ := w.Header().Get(tiêuĐềNgữ); ngữ != "" {
+			thân = ngonngu.JSON(ngữ, thân)
 		}
 		w.WriteHeader(status)
 		_, err = w.Write(append(thân, '\n'))

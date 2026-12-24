@@ -69,6 +69,8 @@ import (
 	"fmt"
 	"log"
 	"unsafe"
+
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 )
 
 const abiVersion uint32 = 1
@@ -111,7 +113,7 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	}
 	raw, errHandle := handleMethod(C.GoString(method), payload)
 	if errHandle != nil {
-		writeResponse(response, errorEnvelope("plugin_error", errHandle.Error()))
+		writeResponse(response, errorEnvelope("plugin_error", ngonngu.NhậtKý(errHandle.Error())))
 		return 1
 	}
 	writeResponse(response, raw)

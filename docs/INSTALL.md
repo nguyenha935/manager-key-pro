@@ -116,9 +116,16 @@ management page (`http://<server>:8317/management.html`).
 New accounts are closed at first. To let customers sign up themselves, turn on **Allow new accounts to sign up** in
 **System · Settings**; otherwise create each user in **Users**.
 
-Both pages are available in English and Vietnamese; switch with the button at the right end of the
-top bar. The default language of the customer portal, of the error messages returned to clients and
-of the Telegram bot messages is set in **System · Settings**.
+Both pages are available in English, Vietnamese, Simplified and Traditional Chinese.
+
+- **The admin page** uses the language chosen in the CPA panel and changes with it. If CPA is set to a language
+  MKP does not have, the page is in English.
+- **The customer portal** has a language menu at the right end of the top bar. Until a customer picks a language,
+  the portal follows the customer's device when **Customer portal follows the customer's device language** is on in
+  **System · Settings** (on for a new install), and otherwise uses the default language.
+- **The default language** in **System · Settings** is also used for error messages returned to clients, Telegram
+  bot messages and the lines MKP writes to the CPA log. A new install takes it from the CPA panel the first time
+  the admin page is opened.
 
 ## 2. Paths
 

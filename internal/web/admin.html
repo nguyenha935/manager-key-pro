@@ -5,6 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manager Key Pro</title>
 <link rel="icon" href="brand" type="image/svg+xml">
+<script>
+/* Thứ tiếng của trang là thứ tiếng đang chọn trong panel CPA. CPA nhớ nó ở localStorage của
+ * cùng một địa chỉ; chưa chọn lần nào thì CPA theo trình duyệt, và trang này theo đúng quy
+ * tắc ấy. Mỗi thứ tiếng là một tệp tĩnh, index.html là tiếng Anh. Khối này đứng đầu trang để
+ * đổi tệp trước khi vẽ gì. */
+function nguCuaCPA(){
+  let n = '';
+  try {
+    n = localStorage.getItem('cli-proxy-language') || '';
+    const v = JSON.parse(n);
+    n = (v && v.state && v.state.language) || (v && v.language) || v;
+  } catch(e){}
+  if (typeof n !== 'string' || !n) n = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+  n = n.toLowerCase();
+  return /^zh-(tw|hk|mo|hant)/.test(n) ? 'zh-TW' : /^zh/.test(n) ? 'zh-CN' : /^vi/.test(n) ? 'vi' : 'en';
+}
+/* Trả true khi đang chuyển sang tệp khác: phần còn lại của trang đừng khởi động. */
+function theoNguCPA(){
+  const n = nguCuaCPA();
+  if (n === document.documentElement.lang) return false;
+  location.replace((n === 'en' ? 'index' : n) + '.html' + location.search + location.hash);
+  return true;
+}
+const dangDoiNgu = theoNguCPA();
+window.addEventListener('storage', e => { if (e.key === 'cli-proxy-language') theoNguCPA(); });
+</script>
 <style>
 /*__SHAREDCSS__*/
 /* Luật riêng của trang quản trị, đặt SAU khối chung để đè được nó. */
@@ -76,16 +102,7 @@ function prettyBody(raw){
 }
 const fmtInt = Shared.fmtInt;
 const money = Shared.money;
-/* Trang có hai bản, mỗi bản một tệp tĩnh: index.html tiếng Anh, vi.html tiếng Việt. Bản nào
- * mở ra là theo lựa chọn đã nhớ, rồi tới ngôn ngữ trình duyệt, rồi tới cài đặt của hệ. */
 const NGU = Shared.NGU;
-function moBanNgu(ngu){ location.replace((ngu === 'vi' ? 'vi.html' : 'index.html') + location.search + location.hash); }
-function nhoNgu(ngu){ try { localStorage.setItem('mkp.ngu', ngu); } catch(e){} }
-function nguDaChon(){
-  try { const n = localStorage.getItem('mkp.ngu'); if (n) return n; } catch(e){}
-  return /^vi\b/i.test(navigator.language || '') ? 'vi' : '';
-}
-function chonNgu(ngu){ nhoNgu(ngu); if (ngu !== NGU) moBanNgu(ngu); }
 /* fmtK và bộ ba vẽ ô Tổng token đã chuyển vào internal/web/shared.js, để cổng
  * người dùng dùng CÙNG một bản. Giữ tên cũ ở đây bằng một dòng gán, nên không
  * chỗ gọi nào phải đổi. */
@@ -608,7 +625,8 @@ async function renderHealth(){
       el.title = h.secret_fault;
       return;
     }
-    if (!nguDaChon() && h.language){ nhoNgu(h.language); if (h.language !== NGU){ moBanNgu(h.language); return; } }
+    /* Hệ mới cài chưa có ai chọn thứ tiếng chung: lấy thứ tiếng của panel CPA. */
+    if (!h.language) await apiPost('/settings', {ui_language: NGU});
     el.title = 'CPA · schema v'+h.schema_version+' · '+fmtInt(h.in_flight)+' đang chạy';
     el.innerHTML = '<i></i>'+esc(el.title);
   } catch(e){
@@ -626,7 +644,7 @@ const VERSION_MAJOR = String(VERSION).split('.')[0];
 function renderApp(){
   $('#root').innerHTML = '<nav class="nav"><div class="brand">'+BRAND_MARK+'<b>Manager Key Pro</b><span class="ver">v'+esc(VERSION_MAJOR)+'</span></div>'
     + '<div class="nav-tabs">'+PAGES.map(([id,l]) => '<button class="nav-tab'+(id===currentPage?' on':'')+'" data-page="'+id+'" onclick="navigate(\''+id+'\')">'+ICON[id]+l+'</button>').join('')+'</div>'
-    + '<div class="nav-phai"><div class="nav-health" id="nav-health"><i></i>…</div>'+Shared.nutNgu()+'</div></nav>'
+    + '<div class="nav-phai"><div class="nav-health" id="nav-health"><i></i>…</div></div></nav>'
     + '<main class="shell" id="page-content"></main>';
   renderHealth();
   /* Nhịp của ô tình trạng KHÔNG đi qua liveEvery: navigate() ngay dòng dưới dọn
@@ -5571,7 +5589,8 @@ function sysSettings(s, cổng){
   const row = (id, title, desc, on) => '<div class="f12" style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:8px"><div><b style="font-size:13px">'+title+'</b><p class="sub" style="font-size:12px;margin:2px 0 0">'+desc+'</p></div>'+toggle(id, on)+'</div>';
   return '<div style="max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:14px">'
     + '<div class="card"><div class="card-head"><div><h3>Đăng ký & đăng nhập</h3><p>Lưu là áp dụng ngay, không cần khởi động lại CPA.</p></div></div><div class="card-pad field-grid">'
-    + '<div class="f6">'+ctl('Ngôn ngữ mặc định', sel('st-ngu', [['vi','Tiếng Việt'],['en','Tiếng Anh']], s.ui_language||'vi'))+'<span class="help">Cho trang người dùng khi khách chưa tự chọn, câu lỗi trả cho trình khách và tin của bot Telegram.</span></div>'
+    + '<div class="f6">'+ctl('Ngôn ngữ mặc định', sel('st-ngu', Shared.CAC_NGU, s.ui_language||NGU))+'<span class="help">Cho trang người dùng khi khách chưa tự chọn, câu lỗi trả cho trình khách, tin của bot Telegram và nhật ký. Trang quản trị này theo ngôn ngữ đang chọn trong CPA.</span></div>'
+    + row('st-ngumay', 'Trang người dùng theo ngôn ngữ máy của khách', 'Khách tự chọn trên trang thì theo lựa chọn ấy. Tắt, hay máy dùng thứ tiếng khác các tiếng ở trên, thì dùng ngôn ngữ mặc định.', boolSetting(s.portal_language_auto))
     + row('st-reg', 'Cho phép đăng ký tài khoản mới', 'Tắt thì chỉ admin tạo được user.', boolSetting(s.registration_open))
     + row('st-approve', 'Duyệt tay tài khoản mới', 'User đăng ký xong ở trạng thái chờ duyệt cho tới khi admin bật.', boolSetting(s.require_approval))
     + row('st-invite', 'Chỉ nhận đăng ký qua liên kết giới thiệu', 'Mặc định tắt. Bật thì người không mang mã giới thiệu hợp lệ không đăng ký được.', boolSetting(s.registration_require_invite))
@@ -5617,7 +5636,7 @@ const soHoacMacDinh = id => String(Math.max(0, parseInt(val(id))||0) || '');
 async function saveSettings(){
   /* Riêng ô trần xác thực giữ số 0: 0 nghĩa là bỏ chặn. */
   const authRPM = val('st-authrpm').trim();
-  const body = { ui_language: val('st-ngu'), registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
+  const body = { ui_language: val('st-ngu'), portal_language_auto: checked('st-ngumay') ? 'true' : 'false', registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
     registration_require_invite: checked('st-invite') ? 'true' : 'false',
     public_auth_rpm: authRPM === '' ? '' : String(Math.max(0, parseInt(authRPM)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
@@ -5685,9 +5704,7 @@ async function deleteBackground(){
   }, true);
 }
 /* ===== Khởi động ===== */
-/* Đổi sang bản kia là mở tệp khác, nên không khởi động gì ở bản này. */
-if (nguDaChon() && nguDaChon() !== NGU) moBanNgu(nguDaChon());
-else khoiDong();
+if (!dangDoiNgu) khoiDong();
 function khoiDong(){
 syncTheme();
 try { datNen(localStorage.getItem('mkp.nen')); } catch(e){}

@@ -10,7 +10,7 @@ import "github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 //
 // Đổi ở đây thì tag phát hành phải là đúng con số này: kho plugin của CPA lấy
 // phiên bản từ tag của bản phát hành mới nhất.
-const Version = "1.5.0"
+const Version = "1.6.0"
 
 // RegistrationMetadata trả về khối metadata cho plugin.register.
 // ConfigFields là thứ điều khiển trình soạn cấu hình trực quan của panel, nên
@@ -21,7 +21,7 @@ func RegistrationMetadata() map[string]any {
 	// Bản khai chỉ mang được một thứ tiếng cho mọi người dùng panel, và lúc khai thì chưa mở tệp
 	// dữ liệu nên chưa biết hệ dùng thứ tiếng nào: chữ trong khung cấu hình luôn là tiếng Anh.
 	for _, ô := range khai["ConfigFields"].([]map[string]any) {
-		ô["Description"] = ngonngu.Dịch(ô["Description"].(string))
+		ô["Description"] = ngonngu.Dịch(ngonngu.Anh, ô["Description"].(string))
 	}
 	return khai
 }

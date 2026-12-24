@@ -219,6 +219,10 @@ const napCu = async (pg, { giu, dau, sau, thamSo, cho, khung, doc }) => {
 };
 
 const b = await chromium.launch();
+// Trang quản trị theo ngôn ngữ trình duyệt khi CPA chưa chọn tiếng nào: mọi cửa sổ ở đây là máy
+// tiếng Việt.
+const moCua = b.newContext.bind(b);
+b.newContext = o => moCua({ locale: 'vi-VN', ...o });
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
 page.on('console', m => { if (m.type() === 'error') conLoi.push(m.text()); });
@@ -4599,6 +4603,8 @@ if (!USER_THU || !PASS_THU) {
     // Mở THẲNG, không qua danh sách Key: xoá danh mục các bước trước đã nạp.
     await page.evaluate(() => { _pkgCache = []; });
     await moKey('hanmuc');
+    // Máy đang nặng thì trang vẽ chậm hơn nhịp chờ của moKey: đếm lúc chưa vẽ là đỏ oan.
+    await page.waitForSelector('#ap-pkg', { state: 'attached', timeout: 20000 }).catch(() => {});
     const soGoi = await page.locator('#ap-pkg option').count();
     const soDanhMuc = await page.evaluate(async () => ((await apiGet('/packages')).packages || []).filter(p => !Number(p.retired_at || 0)).length);
     ok('mở thẳng trang key vẫn có danh mục gói để gắn', soGoi === soDanhMuc + 1, soGoi + ' lựa chọn / ' + soDanhMuc + ' gói');

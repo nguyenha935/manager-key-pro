@@ -8,11 +8,16 @@ package main
 import "C"
 
 import (
+	"log"
+	"os"
+
 	"github.com/nguyenha935/manager-key-pro/internal/core"
+	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/plugin"
 )
 
 func init() {
+	log.SetOutput(ngonngu.GhiNhậtKý{Ra: os.Stderr})
 	h := core.New()
 	// Callback về máy chủ phải tiêm từ đây: gói lõi không nhập cổng ABI cho
 	// việc này để phép kiểm thử của nó không phải kéo theo cgo.
