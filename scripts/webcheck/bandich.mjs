@@ -5,6 +5,8 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(process.env.PLAYWRIGHT_ROOT + '/')('playwright');
 const GOC = 'http://127.0.0.1:18317/plugins/manager-key-pro/', PORTAL = 'http://127.0.0.1:18788/';
 const NGU = { en: ['index.html', 'Overview', 'en-US'], 'zh-CN': ['zh-CN.html', '概览', 'zh-CN'], 'zh-TW': ['zh-TW.html', '總覽', 'zh-HK'] };
+// Tên Telegram mà mkpdev đặt cho tài khoản thử: chữ của khách, không phải câu của trang.
+const KHACH_THU = ['Người Thử'];
 const sai = [];
 const ok = (dieu, that, ghi = '') => { console.log((that ? '  ok   ' : '  SAI  ') + dieu + (that ? '' : ' ' + ghi)); if (!that) sai.push(dieu); };
 const b = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
@@ -73,7 +75,7 @@ async function khach(ngu, rong) {
   for (const h of ['home', 'check', 'shop', 'wallet', 'ref', 'account']) {
     await p.evaluate(x => { location.hash = x; }, h);
     await p.waitForTimeout(800);
-    const d = await soi(p, []);
+    const d = await soi(p, KHACH_THU);
     if (d) xau.push(h + ' ' + JSON.stringify(d));
   }
   ok(`${ngu} ${rong}px: trang người dùng không tràn, không đè, không sót tiếng Việt`, !xau.length, xau.join('; '));

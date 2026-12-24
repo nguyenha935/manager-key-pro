@@ -4603,6 +4603,8 @@ if (!USER_THU || !PASS_THU) {
     // Mở THẲNG, không qua danh sách Key: xoá danh mục các bước trước đã nạp.
     await page.evaluate(() => { _pkgCache = []; });
     await moKey('hanmuc');
+    // Máy đang nặng thì trang vẽ chậm hơn nhịp chờ của moKey: đếm lúc chưa vẽ là đỏ oan.
+    await page.waitForSelector('#ap-pkg', { state: 'attached', timeout: 20000 }).catch(() => {});
     const soGoi = await page.locator('#ap-pkg option').count();
     const soDanhMuc = await page.evaluate(async () => ((await apiGet('/packages')).packages || []).filter(p => !Number(p.retired_at || 0)).length);
     ok('mở thẳng trang key vẫn có danh mục gói để gắn', soGoi === soDanhMuc + 1, soGoi + ' lựa chọn / ' + soDanhMuc + ' gói');
