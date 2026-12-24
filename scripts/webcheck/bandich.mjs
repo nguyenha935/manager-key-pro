@@ -105,7 +105,12 @@ async function theoMay() {
   await c.close();
 }
 
-for (const ngu of Object.keys(NGU)) await Promise.all([1280, 1440, 390].map(r => quanTri(ngu, r)).concat([1280, 390].map(r => khach(ngu, r))));
+// Hai làn, không hơn: máy chủ chỉ cho vài màn hình đọc cùng lúc, mở cả loạt cửa sổ trên bản
+// sao dữ liệu lớn là tự làm nghẽn rồi báo lỗi oan.
+await Promise.all([
+  (async () => { for (const ngu of Object.keys(NGU)) for (const r of [1280, 1440, 390]) await quanTri(ngu, r); })(),
+  (async () => { for (const ngu of Object.keys(NGU)) for (const r of [1280, 390]) await khach(ngu, r); })(),
+]);
 await theoMay();
 ok('không lỗi trang', !loi.length, JSON.stringify([...new Set(loi)].slice(0, 4)));
 await b.close();
