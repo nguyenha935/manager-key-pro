@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
@@ -45,29 +44,18 @@ const (
 // link t.me, còn token không bao giờ rời khỏi máy chủ.
 const settingTelegramBotUsername = "telegram_bot_username"
 
-var (
-	pageOnce sync.Once
-	pageBase map[string]string
-)
-
-// pageWithLabels thay bảng dịch vào tệp trang, đúng một lần: bảng dịch là hằng
-// số của bản dựng nên dựng lại ở mỗi lần mở trang chỉ tốn việc mà không đổi
-// kết quả.
-func pageWithLabels(ngữ string) string {
-	pageOnce.Do(func() {
-		// Thay bằng cả CÂU LỆNH gán, không chỉ bằng khối JSON: một khối JSON
-		// đặt trần vào giữa mã nguồn là câu lệnh không hợp lệ, và khi đó cả
-		// trang trắng chứ không chỉ hỏng mấy cái nhãn.
-		trang := strings.Replace(pageTemplate, errCodesPlaceholder,
-			"ERR_LABELS = "+string(outcome.LabelsJSON())+";", 1)
-		// Lớp hàm dùng chung thay SAU bảng dịch, để phép thay ở trên chỉ với
-		// tới chỗ dành sẵn của chính trang này.
-		trang = strings.Replace(trang, sharedPlaceholder, webshared.JS(), 1)
-		trang = strings.Replace(trang, sharedCSSPlaceholder, webshared.CSS(), 1)
-		pageBase = map[string]string{ngonngu.Việt: trang, ngonngu.Anh: ngonngu.Trang(trang)}
-	})
-	return pageBase[ngữ]
-}
+// pageWithLabels là trang người dùng của một thứ tiếng, đã thay bảng dịch mã lỗi và lớp dùng
+// chung.
+var pageWithLabels = ngonngu.CácBản(func() string {
+	// Thay bằng cả CÂU LỆNH gán, không chỉ bằng khối JSON: một khối JSON đặt trần vào giữa mã
+	// nguồn là câu lệnh không hợp lệ, và khi đó cả trang trắng chứ không chỉ hỏng mấy cái nhãn.
+	trang := strings.Replace(pageTemplate, errCodesPlaceholder,
+		"ERR_LABELS = "+string(outcome.LabelsJSON())+";", 1)
+	// Lớp hàm dùng chung thay SAU bảng dịch, để phép thay ở trên chỉ với tới chỗ dành sẵn của
+	// chính trang này.
+	trang = strings.Replace(trang, sharedPlaceholder, webshared.JS(), 1)
+	return strings.Replace(trang, sharedCSSPlaceholder, webshared.CSS(), 1)
+})
 
 // index phục vụ trang người dùng.
 //
@@ -89,7 +77,7 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 		// MỖI lần mở trang, giống hai giá trị trên.
 		bgPlaceholder, ui.StyleFor(s.setting(ui.SettingBackground, ui.DefaultBackground), base,
 			ui.BackgroundVersion(s.db)),
-	).Replace(pageWithLabels(ngônNgữCủa(r)))
+	).Replace(pageWithLabels(s.ngônNgữCủa(r)))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

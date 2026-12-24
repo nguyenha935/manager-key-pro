@@ -39,6 +39,10 @@ const ok = (dieu, that, ghi = '') => {
 };
 
 const browser = await chromium.launch();
+// Trang quản trị theo ngôn ngữ trình duyệt khi CPA chưa chọn tiếng nào: mọi cửa sổ ở đây là máy
+// tiếng Việt.
+const moCua = browser.newContext.bind(browser);
+browser.newContext = o => moCua({ locale: 'vi-VN', ...o });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
 page.on('pageerror', e => ok('trang không có lỗi JS', false, e.message));
 await page.goto(ADMIN);

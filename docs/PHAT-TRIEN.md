@@ -51,17 +51,20 @@ scripts/dong-goi linux amd64 dist   # ra dist/manager-key-pro_<phiên bản>_lin
 
 Tên tệp và bố cục bên trong là khuôn trình cài plugin của CPA đòi; đừng đổi.
 
-## Hai thứ tiếng
+## Bốn thứ tiếng
 
-Mã nguồn chỉ viết tiếng Việt. Bản tiếng Anh dựng từ chính mã ấy cộng `internal/ngonngu/en.json`:
+Mã nguồn chỉ viết tiếng Việt. Mỗi thứ tiếng khác dựng từ chính mã ấy cộng một tệp từ điển trong
+`internal/ngonngu`: `en.json`, `zh-CN.json`, `zh-TW.json`. Mỗi tệp có bốn phần:
 
-- `cau`: bản dịch của từng câu nguyên vẹn, của cả hai trang lẫn mã Go. Câu Go giữ các ký hiệu `%s`, `%d`, `%w`.
-- `trang`: chữ không dấu chỉ có nghĩa trong hai trang ("Ra", "Theo").
+- `cau`: bản dịch của từng câu nguyên vẹn, của hai trang, câu lỗi và dòng nhật ký. Câu Go giữ các ký hiệu `%s`,
+  `%d`, `%w`; đổi trật tự thì đánh số `%[2]s`.
+- `trang`: chữ không dấu chỉ có nghĩa trong hai trang ("Ra", "Theo"). Khoá có khoảng trắng ở đầu hay cuối (`" key"`)
+  chỉ khớp mảnh có đúng khoảng trắng ấy, nên không đụng tới chuỗi `'key'` mà mã dùng làm mã hiệu.
 - `noi`: chữ nối trong câu máy chủ ghép lúc chạy.
 - `doan`: đoạn JavaScript viết lại khi trật tự từ hay số ít, số nhiều không ghép được từ từng mảnh.
 
-Thêm hoặc sửa một câu thì chạy `go test ./internal/ngonngu`: nó chỉ ra câu nào chưa có bản dịch và đoạn
-viết lại nào không còn chỗ thay.
+Thêm hoặc sửa một câu thì chạy `go test ./internal/ngonngu`: nó chỉ ra câu nào thiếu bản dịch ở thứ tiếng nào và
+đoạn viết lại nào không còn chỗ thay. `scripts/uicheck` mở từng màn ở mọi thứ tiếng để đo bố cục.
 
 ## Lược đồ dữ liệu
 

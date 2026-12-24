@@ -7,7 +7,7 @@
 <p align="center">Customers sign up, buy a plan from their wallet and get a key by themselves.<br>
 You set the quotas and prices, and see what every request cost.</p>
 
-<p align="center"><a href="#install"><b>Install in 3 steps</b></a> · <a href="docs/INSTALL.md">Full guide</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Releases</a> · <a href="README.vi.md">Tiếng Việt</a></p>
+<p align="center"><a href="#install"><b>Install in 3 steps</b></a> · <a href="docs/INSTALL.md">Full guide</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Releases</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 ![Create a plan, buy it as a customer, then open the request log](docs/images/demo.gif)
 
@@ -79,7 +79,7 @@ Chat keeps going through CPA: OpenAI Chat, Responses, Claude and Gemini formats 
 
 ## The admin page
 
-It opens inside CPA, in English or Vietnamese, light or dark, on a desktop or a phone.
+It opens inside CPA and follows the language chosen there: English, Vietnamese, Simplified or Traditional Chinese. Light or dark, on a desktop or a phone.
 
 | | |
 |---|---|

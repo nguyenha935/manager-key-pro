@@ -1,12 +1,12 @@
-// Package ngonngu đưa hai trang nhúng sẵn và câu chữ của máy chủ sang tiếng Anh.
+// Package ngonngu đưa hai trang nhúng sẵn, câu chữ của máy chủ và nhật ký sang thứ tiếng khác.
 //
-// Mã nguồn chỉ viết MỘT thứ tiếng: tiếng Việt. Bản tiếng Anh dựng từ chính mã ấy cộng
-// en.json, nên không có hai bộ trang để chúng lệch nhau. Phép kiểm của gói đọc lại toàn bộ
-// mã nguồn và đỏ khi có một câu chưa có bản dịch.
+// Mã nguồn chỉ viết MỘT thứ tiếng: tiếng Việt. Mỗi thứ tiếng khác là một tệp từ điển
+// (en.json, zh-CN.json, zh-TW.json), nên không có hai bộ trang để chúng lệch nhau. Phép kiểm
+// của gói đọc lại toàn bộ mã nguồn và đỏ khi có một câu thiếu bản dịch ở bất kỳ thứ tiếng nào.
 package ngonngu
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"maps"
 	"regexp"
@@ -19,32 +19,39 @@ import (
 	"unicode/utf8"
 )
 
-// Hai thứ tiếng MKP có.
+// Các thứ tiếng MKP có, viết đúng như mã ngôn ngữ của panel CPA.
 const (
-	Việt = "vi"
-	Anh  = "en"
+	Việt      = "vi"
+	Anh       = "en"
+	TrungGiản = "zh-CN"
+	TrungPhồn = "zh-TW"
 )
+
+// ThứTiếng là mọi thứ tiếng, tiếng gốc đứng đầu.
+var ThứTiếng = []string{Việt, Anh, TrungGiản, TrungPhồn}
 
 // CàiĐặt là khoá trong bảng settings: thứ tiếng của trang người dùng khi khách chưa tự
 // chọn, của câu lỗi trả cho trình khách, và của tin bot Telegram.
 const CàiĐặt = "ui_language"
 
-//go:embed en.json
-var enJSON []byte
+//go:embed en.json zh-CN.json zh-TW.json
+var tệp embed.FS
 
-// từĐiển là nội dung en.json.
+// từĐiển là nội dung một tệp từ điển.
 type từĐiển struct {
 	// Câu là bản dịch của từng câu nguyên vẹn, viết đúng như trong mã nguồn. Câu của Go
 	// giữ các ký hiệu định dạng (%s, %d, %w).
 	Câu map[string]string `json:"cau"`
 	// Trang là chữ không dấu chỉ có nghĩa trong hai trang ("Ra", "Theo"). Để riêng vì phép
-	// dịch lúc chạy không được đụng tới một tên người dùng tình cờ giống hệt.
+	// dịch lúc chạy không được đụng tới một tên người dùng tình cờ giống hệt. Khoá có khoảng
+	// trắng ở đầu hay cuối (" key") chỉ khớp mảnh có đúng khoảng trắng ấy, nên không đụng tới
+	// chuỗi 'key' mà mã dùng làm mã hiệu.
 	Trang map[string]string `json:"trang"`
 	// Nối là chữ không dấu chỉ có nghĩa khi đứng trong một câu máy chủ ghép lúc chạy
 	// (" qua ", " token ra").
 	Nối map[string]string `json:"noi"`
-	// Đoạn là các đoạn mã JavaScript phải viết lại khi trật tự từ hay số ít, số nhiều của
-	// tiếng Anh không ghép được từ từng mảnh. Thay trước khi dịch từng mảnh.
+	// Đoạn là các đoạn mã JavaScript phải viết lại khi trật tự từ hay số ít, số nhiều của thứ
+	// tiếng ấy không ghép được từ từng mảnh. Thay trước khi dịch từng mảnh.
 	Đoạn [][2]string `json:"doan"`
 }
 
@@ -56,7 +63,7 @@ type khuôn struct {
 }
 
 // mảnh là một cụm từ và bản dịch của nó, để dịch câu ghép mà không khuôn nào nhận ra.
-type mảnh struct{ vi, en string }
+type mảnh struct{ vi, dịch string }
 
 // kho là từ điển đã dựng sẵn cho lúc chạy.
 type kho struct {
@@ -71,23 +78,37 @@ type mảnhĐích struct {
 	ô   int
 }
 
-var nạp = nạpMới()
+// nạp trả từ điển của một thứ tiếng, dựng ở lần hỏi đầu: hệ chạy một thứ tiếng thì không
+// giữ từ điển của các thứ tiếng kia trong bộ nhớ.
+var nạp = nạpTừ(func(ngữ string) []byte {
+	b, err := tệp.ReadFile(ngữ + ".json")
+	if err != nil {
+		panic("ngonngu: thiếu từ điển: " + err.Error())
+	}
+	return b
+})
 
-func nạpMới() func() *kho { return sync.OnceValue(đọcTừĐiển) }
+func nạpTừ(đọc func(ngữ string) []byte) func(string) *kho {
+	theoNgữ := map[string]func() *kho{}
+	for _, ngữ := range ThứTiếng[1:] {
+		theoNgữ[ngữ] = sync.OnceValue(func() *kho { return dựngKho(ngữ, đọc(ngữ)) })
+	}
+	return func(ngữ string) *kho { return theoNgữ[ngữ]() }
+}
 
-func đọcTừĐiển() *kho {
+func dựngKho(ngữ string, thân []byte) *kho {
 	var t từĐiển
-	if err := json.Unmarshal(enJSON, &t); err != nil {
-		panic("ngonngu: en.json hỏng: " + err.Error())
+	if err := json.Unmarshal(thân, &t); err != nil {
+		panic("ngonngu: từ điển " + ngữ + " hỏng: " + err.Error())
 	}
 	var ks []khuôn
 	trầnTrụi := map[string]string{}
-	for vi, en := range t.Câu {
+	for vi, dịch := range t.Câu {
 		if !strings.Contains(vi, "%") {
 			continue
 		}
 		tĩnh, _ := táchKhuôn(vi)
-		chữ, ô := táchKhuôn(en)
+		chữ, ô := táchKhuôn(dịch)
 		if len(tĩnh) == 1 {
 			if strings.Contains(vi, "%%") {
 				trầnTrụi[tĩnh[0]] = chữ[0] // lúc chạy câu mang một dấu %
@@ -119,25 +140,25 @@ func đọcTừĐiển() *kho {
 }
 
 // rìa là dấu câu bao quanh một cụm từ.
-const rìa = " \n;,:.·()…→"
+const rìa = " \n;,:.·()…→，。：；（）、"
 
 // gomMảnh lấy mọi cụm từ dịch được một đối một: cả câu, và phần chữ giữa hai chỗ điền khi
 // bản dịch giữ nguyên thứ tự.
 func gomMảnh(t từĐiển) []mảnh {
 	có := map[string]string{}
-	thêm := func(vi, en string) {
-		vi, en = strings.Trim(vi, rìa), strings.Trim(en, rìa)
-		if vi == "" || en == "" || !cóDấu(vi) || cóDấu(en) {
+	thêm := func(vi, dịch string) {
+		vi, dịch = strings.Trim(vi, rìa), strings.Trim(dịch, rìa)
+		if vi == "" || dịch == "" || !cóDấu(vi) || cóDấu(dịch) {
 			return
 		}
-		if cũ, trùng := có[vi]; !trùng || len(en) < len(cũ) || (len(en) == len(cũ) && en < cũ) {
-			có[vi] = en
+		if cũ, trùng := có[vi]; !trùng || len(dịch) < len(cũ) || (len(dịch) == len(cũ) && dịch < cũ) {
+			có[vi] = dịch
 		}
 	}
-	for vi, en := range t.Câu {
+	for vi, dịch := range t.Câu {
 		a, ô := táchKhuôn(vi)
-		b, ôEn := táchKhuôn(en)
-		if len(a) != len(b) || !slices.Equal(ô, ôEn) {
+		b, ôĐích := táchKhuôn(dịch)
+		if len(a) != len(b) || !slices.Equal(ô, ôĐích) {
 			continue
 		}
 		for i := range a {
@@ -147,21 +168,21 @@ func gomMảnh(t từĐiển) []mảnh {
 	// Cả câu thắng một phần của câu khác. Sổ thao tác viết thường một nhãn khi đưa vào câu
 	// ("trạng thái đang dùng → hết hạn"), nên mỗi câu có thêm bản viết thường chữ đầu.
 	thường := map[string]string{}
-	for vi, en := range t.Câu {
+	for vi, dịch := range t.Câu {
 		if !strings.Contains(vi, "%") && strings.Trim(vi, rìa) == vi {
-			có[vi] = en
-			thường[hạChữĐầu(vi)] = hạChữĐầu(en)
+			có[vi] = dịch
+			thường[hạChữĐầu(vi)] = hạChữĐầu(dịch)
 		}
 	}
-	for vi, en := range thường {
+	for vi, dịch := range thường {
 		if _, đã := có[vi]; !đã {
-			có[vi] = en
+			có[vi] = dịch
 		}
 	}
 	maps.Copy(có, t.Nối)
 	ra := make([]mảnh, 0, len(có))
-	for vi, en := range có {
-		ra = append(ra, mảnh{vi, en})
+	for vi, dịch := range có {
+		ra = append(ra, mảnh{vi, dịch})
 	}
 	// Cụm dài trước: "nhà cung cấp khai" phải thắng "nhà cung cấp".
 	sort.Slice(ra, func(i, j int) bool {
@@ -173,7 +194,7 @@ func gomMảnh(t từĐiển) []mảnh {
 	return ra
 }
 
-// sốÍt bỏ chữ s của danh từ đứng sau số 1: câu gốc không đổi danh từ theo số.
+// sốÍt bỏ chữ s của danh từ tiếng Anh đứng sau số 1: câu gốc không đổi danh từ theo số.
 var sốÍt = regexp.MustCompile(`(^|[^\d.,])1 ((?:new )?(?:second|minute|hour|day|month|request|call|attempt|token|key|plan|limit|row|line|model|credential|source|order|user|seat|item))s\b`)
 
 func hạChữĐầu(s string) string {
@@ -205,7 +226,7 @@ func thayMảnh(s string, ds []mảnh) string {
 			if giữaTừ(trước, m.vi) || giữaTừ(m.vi, tiếp) {
 				b.WriteString(m.vi)
 			} else {
-				b.WriteString(m.en)
+				b.WriteString(m.dịch)
 			}
 			từ = sau
 		}
@@ -311,46 +332,65 @@ var (
 	đangGiữ atomic.Int64
 )
 
-// Dịch đổi một câu máy chủ sinh ra lúc chạy sang tiếng Anh. Câu ghép được dịch cả phần
+type câuĐãHỏi struct{ ngữ, câu string }
+
+// Dịch đổi một câu máy chủ sinh ra lúc chạy sang thứ tiếng ngữ. Câu ghép được dịch cả phần
 // điền vào, vì lỗi của Go gói câu này trong câu kia. Không nhận ra thì trả nguyên: thà để
 // lẫn một câu tiếng Việt còn hơn nói sai.
-func Dịch(s string) string {
-	if !cóDấu(s) || len(s) > câuDàiNhất {
+func Dịch(ngữ, s string) string {
+	if ngữ == Việt || !cóDấu(s) || len(s) > câuDàiNhất {
 		return s
 	}
-	if v, có := nhớ.Load(s); có {
+	khoá := câuĐãHỏi{ngữ, s}
+	if v, có := nhớ.Load(khoá); có {
 		return v.(string)
 	}
-	// Lượt đầu chỉ dùng câu và khuôn nguyên vẹn; thay từng cụm từ là lượt sau, khi lượt đầu
-	// còn sót.
-	ra := dịch(s, 0, false)
-	if cóDấu(ra) {
-		if ghép := dịch(s, 0, true); đếmDấu(ghép) < đếmDấu(ra) {
-			ra = ghép
-		}
-	}
-	if ra != s {
-		ra = sốÍt.ReplaceAllString(ra, "${1}1 $2")
-	}
+	ra := dịchMới(ngữ, s)
 	if đangGiữ.Load() < nhớNhiều {
-		if _, có := nhớ.LoadOrStore(s, ra); !có {
+		if _, có := nhớ.LoadOrStore(khoá, ra); !có {
 			đangGiữ.Add(1)
 		}
 	}
 	return ra
 }
 
-func dịch(s string, sâu int, ghép bool) string {
+func dịchMới(ngữ, s string) string {
+	// Lượt đầu chỉ dùng câu và khuôn nguyên vẹn; thay từng cụm từ là lượt sau, khi lượt đầu
+	// còn sót.
+	t := nạp(ngữ)
+	ra := t.dịch(s, 0, false)
+	if cóDấu(ra) {
+		if ghép := t.dịch(s, 0, true); đếmDấu(ghép) < đếmDấu(ra) {
+			ra = ghép
+		}
+	}
+	if ra == s {
+		return s
+	}
+	if ngữ == Anh {
+		return sốÍt.ReplaceAllString(ra, "${1}1 $2")
+	}
+	return khítHánTự(ra)
+}
+
+// giữaHánTự là khoảng trắng của câu gốc còn lại giữa hai chữ Hán khi ghép từng cụm từ.
+var giữaHánTự = regexp.MustCompile(`([\p{Han}，。：；（）、]) +([\p{Han}，。：；（）、])`)
+
+func khítHánTự(s string) string {
+	// Hai lượt: các chỗ sát nhau dùng chung một chữ nên một lượt bỏ sót chỗ thứ hai.
+	return giữaHánTự.ReplaceAllString(giữaHánTự.ReplaceAllString(s, "$1$2"), "$1$2")
+}
+
+func (t *kho) dịch(s string, sâu int, ghép bool) string {
 	if !cóDấu(s) {
 		return s
 	}
-	t := nạp()
-	if en, có := t.Câu[s]; có {
-		return en
+	if ra, có := t.Câu[s]; có {
+		return ra
 	}
 	if lõi := strings.TrimSpace(s); lõi != s && lõi != "" {
 		i := strings.Index(s, lõi)
-		return s[:i] + dịch(lõi, sâu, ghép) + s[i+len(lõi):]
+		return s[:i] + t.dịch(lõi, sâu, ghép) + s[i+len(lõi):]
 	}
 	if sâu >= sâuNhất {
 		return s
@@ -364,9 +404,18 @@ func dịch(s string, sâu int, ghép bool) string {
 		}
 		return sót == 0
 	}
-	// Lỗi của Go gói câu này trong câu kia, ngăn bằng ": ".
+	// Lỗi của Go gói câu này trong câu kia, ngăn bằng ": ". Phần đầu có thể là một tên tuyến
+	// hay tên bộ phận không cần dịch ("live: ...").
 	if đầu, đuôi, có := strings.Cut(s, ": "); có {
-		if en, có := t.Câu[đầu]; có && thử(en+": "+dịch(đuôi, sâu+1, ghép)) {
+		dịchĐầu, biết := t.Câu[đầu]
+		if !biết && !cóDấu(đầu) {
+			dịchĐầu, biết = đầu, true
+		}
+		haiChấm := ": "
+		if cuối, _ := utf8.DecodeLastRuneInString(dịchĐầu); unicode.Is(unicode.Han, cuối) {
+			haiChấm = "："
+		}
+		if biết && thử(dịchĐầu+haiChấm+t.dịch(đuôi, sâu+1, ghép)) {
 			return hay
 		}
 	}
@@ -379,7 +428,7 @@ func dịch(s string, sâu int, ghép bool) string {
 		for _, m := range k.đích {
 			b.WriteString(m.chữ)
 			if m.ô >= 0 && m.ô < len(phần) {
-				b.WriteString(dịch(phần[m.ô], sâu+1, ghép))
+				b.WriteString(t.dịch(phần[m.ô], sâu+1, ghép))
 			}
 		}
 		if thử(b.String()) {
@@ -410,8 +459,8 @@ var chữCóThểCủaNgười = map[string]bool{
 }
 
 // JSON dịch mọi chuỗi của một câu trả lời JSON. Thân không phải JSON thì đi nguyên.
-func JSON(thân []byte) []byte {
-	if !cóDấu(string(thân)) {
+func JSON(ngữ string, thân []byte) []byte {
+	if ngữ == Việt || !cóDấu(string(thân)) {
 		return thân
 	}
 	d := json.NewDecoder(strings.NewReader(string(thân)))
@@ -420,7 +469,7 @@ func JSON(thân []byte) []byte {
 	if err := d.Decode(&v); err != nil {
 		return thân
 	}
-	ra, err := json.Marshal(đi(v, ""))
+	ra, err := json.Marshal(đi(ngữ, v, ""))
 	if err != nil {
 		return thân
 	}
@@ -430,7 +479,7 @@ func JSON(thân []byte) []byte {
 // sốViệt là một con số sổ thao tác đã viết theo kiểu Việt: 1.234.567 hay 0,9.
 var sốViệt = regexp.MustCompile(`\d{1,3}(?:\.\d{3})+(?:,\d+)?\b|\b\d+,\d+\b`)
 
-// sốKiểuAnh đổi dấu ngăn của các con số ấy. Bốn nhóm số liền nhau là một địa chỉ IP.
+// sốKiểuAnh đổi dấu ngăn của các con số ấy; tiếng Trung viết số cũng theo kiểu này. Bốn nhóm số liền nhau là một địa chỉ IP.
 func sốKiểuAnh(s string) string {
 	return sốViệt.ReplaceAllStringFunc(s, func(n string) string {
 		if strings.Count(n, ".") == 3 {
@@ -440,36 +489,36 @@ func sốKiểuAnh(s string) string {
 	})
 }
 
-func đi(v any, trường string) any {
+func đi(ngữ string, v any, trường string) any {
 	switch x := v.(type) {
 	case string:
 		if chữCủaNgười[trường] {
 			return x
 		}
-		if en, có := nạp().Trang[x]; có && trường == "unit_label" {
-			return en
+		if nhãn, có := nạp(ngữ).Trang[x]; có && (trường == "unit_label" || trường == "group_label") {
+			return nhãn
 		}
 		if chữCóThểCủaNgười[trường] {
-			if en, có := nạp().Câu[x]; có {
-				return en
+			if nhãn, có := nạp(ngữ).Câu[x]; có {
+				return nhãn
 			}
 			// Ghi chú do MKP ghép dịch được trọn; ghi chú người dùng gõ thì không, và giữ nguyên.
-			if ra := Dịch(x); trường == "note" && !cóDấu(ra) {
+			if ra := Dịch(ngữ, x); trường == "note" && !cóDấu(ra) {
 				return ra
 			}
 			return x
 		}
 		if trường == "detail" {
-			return sốKiểuAnh(Dịch(x))
+			return sốKiểuAnh(Dịch(ngữ, x))
 		}
-		return Dịch(x)
+		return Dịch(ngữ, x)
 	case []any:
 		for i := range x {
-			x[i] = đi(x[i], trường)
+			x[i] = đi(ngữ, x[i], trường)
 		}
 	case map[string]any:
 		for k := range x {
-			x[k] = đi(x[k], k)
+			x[k] = đi(ngữ, x[k], k)
 		}
 	}
 	return v
@@ -488,18 +537,32 @@ func Chung() string {
 	return Việt
 }
 
-// ChuẩnHoá đưa một mã ngôn ngữ về một trong hai thứ tiếng có thật.
-func ChuẩnHoá(ngữ string) string {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ngữ)), Anh) {
-		return Anh
+// Nhận đưa một mã ngôn ngữ về một thứ tiếng MKP có. Cách gộp các vùng nói tiếng Trung giống
+// panel CPA, để hai trang mở cạnh nhau không nói hai thứ tiếng.
+func Nhận(ngữ string) (string, bool) {
+	ngữ = strings.ToLower(strings.TrimSpace(ngữ))
+	for _, vùng := range []string{"zh-tw", "zh-hk", "zh-mo", "zh-hant"} {
+		if strings.HasPrefix(ngữ, vùng) {
+			return TrungPhồn, true
+		}
 	}
-	return Việt
+	gốc, _, _ := strings.Cut(ngữ, "-")
+	switch gốc {
+	case "zh":
+		return TrungGiản, true
+	case Việt, Anh:
+		return gốc, true
+	}
+	return "", false
+}
+
+// ChuẩnHoá như Nhận, và lấy tiếng Anh khi MKP không có thứ tiếng ấy.
+func ChuẩnHoá(ngữ string) string {
+	if có, được := Nhận(ngữ); được {
+		return có
+	}
+	return Anh
 }
 
 // Khách là câu gửi cho khách ngoài hai trang: lỗi trả cho trình khách, tin của bot.
-func Khách(s string) string {
-	if Chung() == Anh {
-		return Dịch(s)
-	}
-	return s
-}
+func Khách(s string) string { return Dịch(Chung(), s) }

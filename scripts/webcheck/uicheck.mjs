@@ -219,6 +219,10 @@ const napCu = async (pg, { giu, dau, sau, thamSo, cho, khung, doc }) => {
 };
 
 const b = await chromium.launch();
+// Trang quản trị theo ngôn ngữ trình duyệt khi CPA chưa chọn tiếng nào: mọi cửa sổ ở đây là máy
+// tiếng Việt.
+const moCua = b.newContext.bind(b);
+b.newContext = o => moCua({ locale: 'vi-VN', ...o });
 const page = await b.newPage({ viewport: { width: 1600, height: 1100 } });
 const conLoi = [];
 page.on('console', m => { if (m.type() === 'error') conLoi.push(m.text()); });

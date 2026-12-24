@@ -259,9 +259,10 @@ func Routes(app *App) []Route {
 		{"GET", "/ui/background/file", bind(app, uiBackgroundFile), ""},
 
 		{"GET", "/brand", bind(app, brandAsset), ""},
-		{"GET", "/index.html", bind(app, adminPage), ""},
-		{"GET", "/vi.html", bind(app, adminPage), ""},
 		{"GET", "/", bind(app, adminPage), ""},
+	}
+	for _, ngữ := range ngonngu.ThứTiếng {
+		out = append(out, Route{"GET", tệpTrang(ngữ), bind(app, adminPage), ""})
 	}
 	out = append(out, quotaRoutes(app)...)
 	out = append(out, pricingExtraRoutes(app)...)
@@ -321,9 +322,14 @@ func Registration() ([]byte, error) {
 	// Tài nguyên là tập con của bảng tuyến, không phải một danh sách thứ hai:
 	// mọi đường dẫn ở đây đều tra được qua Dispatch.
 	reg.Resources = []regResource{
-		{Path: routePrefix + "/index.html", Menu: "Manager Key Pro", Description: ngonngu.Dịch("Khách, gói, key và tính tiền")},
-		{Path: routePrefix + "/vi.html"},
+		{Path: routePrefix + tệpTrang(ngonngu.Anh), Menu: "Manager Key Pro",
+			Description: ngonngu.Dịch(ngonngu.Anh, "Khách, gói, key và tính tiền")},
 		{Path: routePrefix + "/brand"},
+	}
+	for _, ngữ := range ngonngu.ThứTiếng {
+		if ngữ != ngonngu.Anh {
+			reg.Resources = append(reg.Resources, regResource{Path: routePrefix + tệpTrang(ngữ)})
+		}
 	}
 	raw, errMarshal := json.Marshal(reg)
 	if errMarshal != nil {
@@ -373,11 +379,12 @@ func (a *App) Dispatch(method, path string, body []byte) ([]byte, error) {
 	}
 	method = strings.ToUpper(method)
 
-	// Trang bản tiếng Anh xin câu trả lời bằng thứ tiếng của nó.
-	dịch := func(thân []byte) []byte { return thân }
-	if query.Get("lang") == ngonngu.Anh {
-		dịch = ngonngu.JSON
+	// Trang quản trị xin câu trả lời bằng thứ tiếng của chính nó; không nói thì là tiếng gốc.
+	ngữ := ngonngu.Việt
+	if xin := query.Get("lang"); xin != "" {
+		ngữ = ngonngu.ChuẩnHoá(xin)
 	}
+	dịch := func(thân []byte) []byte { return ngonngu.JSON(ngữ, thân) }
 	route, found := a.lookup()[method+" "+clean]
 	if !found {
 		return reply(http.StatusNotFound, "application/json",

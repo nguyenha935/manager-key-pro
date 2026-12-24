@@ -72,9 +72,8 @@ func (h *Handlers) Register(payload []byte) ([]byte, error) {
 		return nil, fmt.Errorf("đọc thân đăng ký: %w", err)
 	}
 	if !h.ready() {
-		// CHỈ in độ dài, không bao giờ in nội dung. Khối cấu hình mang khoá
-		// giải mã mọi key khách hàng, và nhật ký đi thẳng vào journal của hệ.
-		log.Printf("[mkp] khởi động, độ dài cấu hình %d", len(req.ConfigYAML))
+		// KHÔNG in nội dung cấu hình: khối ấy mang khoá giải mã mọi key khách
+		// hàng, và nhật ký đi thẳng vào journal của hệ.
 		cfg, err := config.Parse(req.ConfigYAML)
 		if err != nil {
 			return nil, fmt.Errorf("đọc cấu hình: %w", err)

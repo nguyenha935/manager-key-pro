@@ -68,7 +68,7 @@ function dungTrang({ fetch, kho = {}, khoPhien = {} }) {
   const than = new El();
   const nghe = {};
   const document = {
-    documentElement: new El(), body: than, hidden: false,
+    documentElement: Object.assign(new El(), { lang: 'vi' }), body: than, hidden: false,
     createElement: () => new El(), getElementById: tim,
     querySelector: q => { const m = /^#([\w-]+)$/.exec(q); return m ? tim(m[1]) : q === '.overlay' ? null : null; },
     querySelectorAll: () => [], addEventListener: (t, f) => { (nghe[t] = nghe[t] || []).push(f); }, removeEventListener() {},
@@ -76,7 +76,7 @@ function dungTrang({ fetch, kho = {}, khoPhien = {} }) {
   const nhip = [];
   const ctx = {
     console, document, fetch, URL, URLSearchParams, TextEncoder, atob, btoa, CSS: { escape: s => s },
-    localStorage: khoGia(kho), sessionStorage: khoGia(khoPhien), navigator: { userAgent: 'thu' },
+    localStorage: khoGia(kho), sessionStorage: khoGia(khoPhien), navigator: { userAgent: 'thu', language: 'vi' },
     location: { search: '', host: 'thu.test' }, matchMedia: () => ({ matches: false, addEventListener() {} }),
     addEventListener() {}, scrollTo() {}, innerWidth: 1600, innerHeight: 900, MutationObserver: class { observe() {} },
     setInterval: (f, ms) => { nhip.push({ f, ms }); return nhip.length; }, clearInterval: i => { if (nhip[i - 1]) nhip[i - 1].f = () => {}; },

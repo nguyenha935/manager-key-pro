@@ -86,6 +86,6 @@ node scripts/webcheck/uicheck.mjs || KQ=1
 # Ô Nhà cung cấp và cây mượn khoá của bốn form nguồn (tệp config mẫu riêng). Chạy
 # cả khi tệp trên đỏ, để một lượt nói đủ mọi chỗ hỏng.
 node scripts/webcheck/nha_cung_cap.mjs || KQ=1
-# Bản tiếng Anh của cả hai trang: mở từng màn, đo bố cục và lỗi trang.
-node scripts/webcheck/bananh.mjs || KQ=1
+# Các bản dịch của hai trang: mở từng màn, đo bố cục và lỗi trang.
+node scripts/webcheck/bandich.mjs || KQ=1
 exit $KQ

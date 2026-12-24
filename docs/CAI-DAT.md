@@ -111,8 +111,15 @@ lý CPA (`http://<máy chủ>:8317/management.html`).
 Lúc mới cài, đăng ký đang đóng. Muốn khách tự tạo tài khoản thì bật **Cho phép đăng ký tài khoản mới** ở
 **Hệ thống · Cài đặt**; không thì tạo từng người ở **Người dùng**.
 
-Hai trang có tiếng Anh và tiếng Việt, đổi bằng nút ở góc phải thanh trên cùng. Thứ tiếng mặc định của
-trang người dùng, của câu lỗi trả cho trình khách và của tin bot Telegram chọn ở **Hệ thống · Cài đặt**.
+Hai trang có tiếng Việt, tiếng Anh, tiếng Trung giản thể và phồn thể.
+
+- **Trang quản trị** theo ngôn ngữ đang chọn trong panel CPA và đổi theo ngay. CPA để một thứ tiếng MKP không có thì
+  trang hiện tiếng Anh.
+- **Trang người dùng** có ô chọn ngôn ngữ ở góc phải thanh trên cùng. Khách chưa chọn thì trang theo ngôn ngữ máy của
+  khách khi bật **Trang người dùng theo ngôn ngữ máy của khách** ở **Hệ thống · Cài đặt** (bản cài mới bật sẵn), còn
+  tắt thì dùng ngôn ngữ mặc định.
+- **Ngôn ngữ mặc định** ở **Hệ thống · Cài đặt** cũng là thứ tiếng của câu lỗi trả cho trình khách, tin của bot
+  Telegram và các dòng MKP ghi vào nhật ký CPA. Bản cài mới lấy thứ tiếng của panel CPA ở lần đầu mở trang quản trị.
 
 ## 2. Đường dẫn
 

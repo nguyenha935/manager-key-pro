@@ -172,15 +172,20 @@ func (a *App) Boot(cfg config.Config) error {
 	if warn := volumeWarning(loc.Path, inContainer(), mountPoints()); warn != "" {
 		loc.Warning = strings.TrimSpace(loc.Warning + " " + warn)
 	}
-	if loc.Warning != "" {
-		log.Printf("[mkp] %s", loc.Warning)
-	}
 	db, err := store.Open(loc.Path)
 	if err != nil {
 		return fmt.Errorf("mở cơ sở dữ liệu %s: %w", loc.Path, err)
 	}
 	a.DB = db
 	a.DBLocation = loc
+	// Trước dòng nhật ký đầu tiên: nhật ký ra thứ tiếng chung của hệ.
+	if errNgữ := api.ÁpNgônNgữ(db); errNgữ != nil {
+		log.Printf("[mkp] %v", errNgữ)
+	}
+	log.Printf("[mkp] khởi động bản %s", config.Version)
+	if loc.Warning != "" {
+		log.Printf("[mkp] %s", loc.Warning)
+	}
 	// Một dòng nói cả hai đường dẫn và vì sao: không có API quản trị trong tay
 	// thì journal là chỗ duy nhất trả lời được "plugin đang đọc tệp nào".
 	found := hostpath.Refresh(db.SQL())
@@ -278,10 +283,6 @@ func (a *App) Boot(cfg config.Config) error {
 		log.Printf("[mkp] %v", errRef)
 	} else if note != "" {
 		log.Printf("[mkp] %s", note)
-	}
-
-	if errNgữ := api.ÁpNgônNgữ(a.DB); errNgữ != nil {
-		log.Printf("[mkp] %v", errNgữ)
 	}
 
 	a.booted = true

@@ -7,7 +7,7 @@
 <p align="center">Khách tự đăng ký, mua gói bằng ví và nhận key ngay.<br>
 Bạn đặt hạn mức, đặt giá, và thấy từng lượt gọi tốn bao nhiêu.</p>
 
-<p align="center"><a href="#cài-đặt"><b>Cài trong 3 bước</b></a> · <a href="docs/CAI-DAT.md">Hướng dẫn đầy đủ</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Bản phát hành</a> · <a href="README.md">English</a></p>
+<p align="center"><a href="#cài-đặt"><b>Cài trong 3 bước</b></a> · <a href="docs/CAI-DAT.md">Hướng dẫn đầy đủ</a> · <a href="https://github.com/nguyenha935/manager-key-pro/releases">Bản phát hành</a> · <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 ![Tạo gói, mua gói với tư cách khách, rồi mở nhật ký](docs/images/demo.gif)
 
@@ -79,7 +79,7 @@ Chat vẫn đi qua CPA: khuôn OpenAI Chat, Responses, Claude và Gemini đều 
 
 ## Trang quản trị
 
-Mở ngay trong CPA, có tiếng Anh và tiếng Việt, nền sáng và tối, dùng được trên máy tính lẫn điện thoại.
+Mở ngay trong CPA và theo ngôn ngữ đang chọn ở đó: tiếng Việt, Anh, Trung giản thể hoặc phồn thể. Có nền sáng và tối, dùng được trên máy tính lẫn điện thoại.
 
 | | |
 |---|---|

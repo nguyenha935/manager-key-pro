@@ -41,7 +41,7 @@ func health(a *App, c *Ctx) (any, error) {
 		"in_flight":      inflight,
 		"started_at":     a.StartedAt,
 		"now":            store.Now(),
-		"language":       ngonngu.Chung(),
+		"language":       ngônNgữĐãChọn(a.DB),
 		"secret_fault":   a.SecretFault,
 	}, nil
 }
@@ -143,7 +143,7 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 	// Soát ngay thay vì để người vận hành chờ tới lượt soát định kỳ: chạy nền
 	// vì nó gọi ra Telegram, và lưu cài đặt không được chờ một máy chủ ngoài.
 	go portal.Current().SoátBot()
-	if ngữ, có := in[ngonngu.CàiĐặt]; có {
+	if ngữ := in[ngonngu.CàiĐặt]; ngữ != "" {
 		ngonngu.Đặt(ngữ)
 	}
 	values, errRead := effectiveSettings(a)
@@ -159,6 +159,7 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 // và mọi khoá chưa khai ở đây chỉ được ghi tên kèm "(đã đổi)" hoặc "(đã xoá)". Khoá mới mặc
 // định không lộ giá trị, đó là chiều an toàn.
 var settingAuditValues = map[string]bool{
+	ngonngu.CàiĐặt: true, portal.CàiĐặtNgữTheoMáy: true,
 	"registration_open": true, "require_approval": true, "registration_require_invite": true,
 	"min_password_len": true, "login_lock_after": true, "session_ttl_days": true,
 	"public_auth_rpm": true, "trusted_ip_header": true, "skip_exhausted_credentials": true,
@@ -692,14 +693,10 @@ func cpaSync(a *App, c *Ctx) (any, error) {
 //
 // Mỗi thứ tiếng là một tệp riêng: index.html tiếng Anh, vi.html tiếng Việt.
 func adminPage(a *App, c *Ctx) (any, error) {
-	ngữ := ngonngu.Anh
-	if c.Path == "/vi.html" {
-		ngữ = ngonngu.Việt
-	}
 	return Response{
 		Status:      http.StatusOK,
 		ContentType: "text/html; charset=utf-8",
-		Body:        web.AdminHTML(ngữ),
+		Body:        web.AdminHTML(ngônNgữCủaTệp(c.Path)),
 	}, nil
 }
 

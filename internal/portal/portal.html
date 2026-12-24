@@ -89,6 +89,8 @@ const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').repl
 const fmtInt = Shared.fmtInt;
 const money = Shared.money;
 /* Khách tự chọn thứ tiếng; máy chủ đọc cookie này để trả đúng bản trang và đúng câu lỗi. */
+const chonNguHtml = () => '<select class="ngu" aria-label="Language" onchange="chonNgu(this.value)">'
+  + Shared.CAC_NGU.map(([v, ten]) => '<option value="'+v+'"'+(v === Shared.NGU ? ' selected' : '')+'>'+ten+'</option>').join('')+'</select>';
 function chonNgu(ngu){ document.cookie = 'mkp_ngu='+ngu+';path=/;max-age=31536000;samesite=lax'; location.reload(); }
 /* Tham số soLe chọn số chữ số thập phân. Bỏ trống là giữ đúng hành vi cũ, vì đó
  * là thứ nhãn trục biểu đồ và ô tóm tắt token đang dùng. Truyền 0 cho những chỗ
@@ -374,7 +376,7 @@ function nav(active){
     : [['check','Kiểm tra key'],['auth','Đăng nhập']];
   return '<nav class="nav"><div class="brand"><span class="brand-mark"><img class="on-light" src="'+BASE+'/brand/pearl-black.svg" alt=""><img class="on-dark" src="'+BASE+'/brand/pearl-white.svg" alt=""></span><b>Manager Key Pro</b><span class="ver">trang người dùng</span></div>'
     + '<div class="nav-tabs">'+tabs.map(([id,l]) => '<button class="nav-tab'+((id===active || (active==='key' && id==='home') || (active==='register' && id==='auth'))?' on':'')+'" onclick="go(\''+id+'\')">'+l+'</button>').join('')+'</div>'
-    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span><span class="nav-user">'+esc(me.username)+'</span>'+btn('Thoát', 'sm ghost', '', 'logout()') : '')+Shared.nutNgu()+'</div></nav>';
+    + '<div class="nav-health" style="gap:10px">'+(me ? '<span class="avatar">'+esc(String(me.username||'?').slice(0,1))+'</span><span class="nav-user">'+esc(me.username)+'</span>'+btn('Thoát', 'sm ghost', '', 'logout()') : '')+chonNguHtml()+'</div></nav>';
 }
 /* ===== Bảng log tự nhảy =====
  *

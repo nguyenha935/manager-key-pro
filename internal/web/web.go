@@ -14,7 +14,6 @@ import (
 	_ "embed"
 	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
@@ -46,11 +45,6 @@ const (
 	verPlaceholder = "/*__VERSION__*/'0.0.0-dev'"
 )
 
-var (
-	adminOnce sync.Once
-	adminPage map[string][]byte
-)
-
 // SharedJS trả lớp hàm dùng chung. Thân nó đã chuyển sang gói webshared vì
 // luật bậc phụ thuộc: cổng người dùng ở bậc 3 không nhập được gói này ở bậc 5.
 func SharedJS() string { return webshared.JS() }
@@ -58,20 +52,16 @@ func SharedJS() string { return webshared.JS() }
 // sharedCSSPlaceholder là chỗ khối CSS dùng chung được thay vào.
 const sharedCSSPlaceholder = "/*__SHAREDCSS__*/"
 
-// AdminHTML trả trang quản trị bằng một thứ tiếng, đã nhúng mọi phần là hằng số của bản dựng.
-//
-// Phép thay chạy một lần: cả hai phần không đổi lúc chạy, nên dựng lại trang ở
-// mỗi lần mở chỉ tốn việc mà không đổi kết quả.
-func AdminHTML(ngữ string) []byte {
-	adminOnce.Do(func() {
-		page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
-		page = strings.Replace(page, sharedCSSPlaceholder, webshared.CSS(), 1)
-		page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
-		page = strings.Replace(page, verPlaceholder, "'"+config.Version+"'", 1)
-		adminPage = map[string][]byte{ngonngu.Việt: []byte(page), ngonngu.Anh: []byte(ngonngu.Trang(page))}
-	})
-	return adminPage[ngonngu.ChuẩnHoá(ngữ)]
-}
+// adminPage là trang quản trị đã nhúng mọi phần là hằng số của bản dựng.
+var adminPage = ngonngu.CácBản(func() string {
+	page := strings.Replace(adminTemplate, sharedPlaceholder, SharedJS(), 1)
+	page = strings.Replace(page, sharedCSSPlaceholder, webshared.CSS(), 1)
+	page = strings.Replace(page, errCodesPlaceholder, string(outcome.LabelsJSON()), 1)
+	return strings.Replace(page, verPlaceholder, "'"+config.Version+"'", 1)
+})
+
+// AdminHTML trả trang quản trị bằng một thứ tiếng.
+func AdminHTML(ngữ string) []byte { return []byte(adminPage(ngữ)) }
 
 // APIPaths trả mọi đường dẫn API mà trang quản trị gọi tới.
 //
