@@ -38,3 +38,34 @@ func TestNgonNguCuaKhach(t *testing.T) {
 		}
 	}
 }
+
+// TestTheoMayCuaKhach: bật thì khách chưa chọn thấy thứ tiếng của máy mình, tiếng lạ thì về mặc
+// định; lựa chọn của khách luôn thắng; tắt thì tiêu đề của trình duyệt không có tác dụng.
+func TestTheoMayCuaKhach(t *testing.T) {
+	cũ := ngonngu.Chung()
+	t.Cleanup(func() { ngonngu.Đặt(cũ) })
+	ngonngu.Đặt(ngonngu.Việt)
+	s := newHarness(t).server
+	for _, ca := range []struct{ bật, máy, cookie, muốn string }{
+		{"true", "zh-TW,zh;q=0.9,en;q=0.8", "", ngonngu.TrungPhồn},
+		{"true", "ru-RU,ru;q=0.9,zh-CN;q=0.5", "", ngonngu.TrungGiản},
+		{"true", "ru", "", ngonngu.Việt},
+		{"true", "", "", ngonngu.Việt},
+		{"true", "zh-CN", "en", ngonngu.Anh},
+		{"true", "zh-CN", "gi-do", ngonngu.TrungGiản},
+		{"false", "zh-CN", "", ngonngu.Việt},
+	} {
+		if _, err := s.db.SQL().Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, CàiĐặtNgữTheoMáy, ca.bật); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Accept-Language", ca.máy)
+		if ca.cookie != "" {
+			r.AddCookie(&http.Cookie{Name: cookieNgữ, Value: ca.cookie})
+		}
+		if ra := s.ngônNgữCủa(r); ra != ca.muốn {
+			t.Errorf("%+v: ra %s", ca, ra)
+		}
+	}
+}
