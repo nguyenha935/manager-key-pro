@@ -185,7 +185,7 @@ check "hạn mức đã dùng lệch tổng sổ hạn mức" \
 	                          AND (moc.cua_so IS NULL OR c.created_at >= moc.cua_so)), 0)
 	      FROM quota_ledger ql
 	     WHERE ql.key_package_id = moc.id
-	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset','usage')
+	       AND ql.action IN ('import','hold','settle','refund','release','interrupted','admin_reset','usage','archive')
 	       AND (moc.cua_so IS NULL OR ql.created_at >= moc.cua_so)
 	       AND ql.rowid > moc.moc_cycle);"
 

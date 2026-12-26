@@ -10,7 +10,7 @@ import "github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 //
 // Đổi ở đây thì tag phát hành phải là đúng con số này: kho plugin của CPA lấy
 // phiên bản từ tag của bản phát hành mới nhất.
-const Version = "1.6.0"
+const Version = "1.7.0"
 
 // RegistrationMetadata trả về khối metadata cho plugin.register.
 // ConfigFields là thứ điều khiển trình soạn cấu hình trực quan của panel, nên

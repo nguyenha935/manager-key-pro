@@ -555,6 +555,71 @@ CREATE INDEX IF NOT EXISTS idx_settle_user ON settlements(user_id, settled_at DE
 CREATE INDEX IF NOT EXISTS idx_settle_auth ON settlements(auth_id, settled_at);
 CREATE INDEX IF NOT EXISTS idx_settle_provider ON settlements(provider, settled_at);
 
+-- PHẦN CỘNG DỒN CỦA LỊCH SỬ ĐÃ XOÁ. Chi tiết quá hạn giữ (cài đặt history_retention_days)
+-- bị xoá khỏi requests, settlements, holds và attempts; trong cùng giao dịch, tổng của nó
+-- cộng vào ba bảng này. Màn hình nói "từ trước tới nay" và trần trọn đời đọc bảng gốc cộng
+-- bảng ở đây. Chỉ gói history ghi.
+CREATE TABLE IF NOT EXISTS purged_request_totals (
+    key_id        TEXT NOT NULL,
+    user_id       TEXT NOT NULL,
+    requests      INTEGER NOT NULL,
+    ok            INTEGER NOT NULL,
+    failed        INTEGER NOT NULL,
+    canceled      INTEGER NOT NULL,
+    -- Request có token, có thu tiền, và có dùng bộ nhớ đệm nhắc.
+    served        INTEGER NOT NULL,
+    charged       INTEGER NOT NULL,
+    cache_asked   INTEGER NOT NULL,
+    -- Token của dòng đã phục vụ, như cột cùng tên của request_view.
+    tokens        INTEGER NOT NULL,
+    cached_tokens INTEGER NOT NULL,
+    cost_micro    INTEGER NOT NULL,
+    first_at      INTEGER NOT NULL,
+    last_at       INTEGER NOT NULL,
+    PRIMARY KEY (key_id, user_id)
+);
+
+-- Cột trùng tên với settlements mang tổng của đúng cột ấy, để một điều kiện lọc dùng được
+-- cho cả hai bảng (plans.BilledUsed).
+CREATE TABLE IF NOT EXISTS purged_settlement_totals (
+    key_id           TEXT NOT NULL,
+    user_id          TEXT NOT NULL,
+    group_id         TEXT NOT NULL,
+    auth_id          TEXT NOT NULL,
+    provider         TEXT NOT NULL,
+    model            TEXT NOT NULL,
+    uncovered_reason TEXT NOT NULL,
+    lines            INTEGER NOT NULL,
+    -- Dòng không có token nào.
+    unmeasured_lines INTEGER NOT NULL,
+    uncached_input   INTEGER NOT NULL,
+    output           INTEGER NOT NULL,
+    cache_read       INTEGER NOT NULL,
+    cache_write      INTEGER NOT NULL,
+    reasoning        INTEGER NOT NULL,
+    unclassified     INTEGER NOT NULL,
+    total_tokens     INTEGER NOT NULL,
+    cost_micro       INTEGER NOT NULL,
+    billed_tokens    INTEGER NOT NULL,
+    billed_requests  INTEGER NOT NULL,
+    charged_wallet_micro      INTEGER NOT NULL,
+    charged_quota_micro_equiv INTEGER NOT NULL,
+    uncovered_micro   INTEGER NOT NULL,
+    uncovered_lines   INTEGER NOT NULL,
+    uncovered_last_at INTEGER NOT NULL,
+    -- Dòng phục vụ không công vì model chưa có giá.
+    free_lines        INTEGER NOT NULL,
+    free_tokens       INTEGER NOT NULL,
+    PRIMARY KEY (key_id, user_id, group_id, auth_id, provider, model, uncovered_reason)
+);
+CREATE INDEX IF NOT EXISTS idx_purged_settle_group ON purged_settlement_totals(group_id, auth_id);
+
+CREATE TABLE IF NOT EXISTS purged_attempt_totals (
+    auth_id TEXT PRIMARY KEY,
+    ok      INTEGER NOT NULL,
+    failed  INTEGER NOT NULL
+);
+
 -- TRẦN TRÊN NGUỒN: sức chứa của chính một credential (ref "<ncc>:<mã>") hoặc cả
 -- một nhà cung cấp (ref "<ncc>"), tính chung cho MỌI lượt qua MKP, không phân
 -- biệt key hay gói. Phần đã dùng không lưu: mỗi lần xét cộng lại từ sổ chốt

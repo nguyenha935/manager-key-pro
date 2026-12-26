@@ -60,6 +60,7 @@ var layers = map[string]int{
 	// internal/usage dựng khối Hạn mức đã dùng cho CẢ trang quản trị và cổng
 	// người dùng. Bậc 3 vì cổng người dùng ở bậc 3 và phải nhập được nó.
 	"internal/usage":     3,
+	"internal/history":   3,
 	"internal/money":     3,
 	"internal/scheduler": 3,
 	"internal/catalog":   3,

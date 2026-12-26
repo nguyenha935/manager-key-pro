@@ -4,6 +4,8 @@
 //    khi phiên sống 14, và lần Lưu đầu tiên ghi con số chép sai xuống thật.
 //  - Tuyến nạp ví tắt được từ trang. Ô bí mật để trống là giữ nguyên bí mật cũ, nên
 //    tin câu "để trống là tắt" thì người cầm bí mật cũ vẫn cộng được tiền.
+//  - Rút ngắn hạn giữ lịch sử là xoá dữ liệu, nên trang hỏi trước khi lưu; kéo dài hay
+//    chuyển sang giữ mãi thì không hỏi.
 //  - Lọc log "Đang chạy" rồi đổi sang kết quả khác thì chỉ còn kết quả mới. Hai ô cho
 //    cùng một điều kiện từng bật lại nhau, nên log trống trơn như chưa có request nào.
 //  - Sổ thao tác tìm và đếm trên cả sổ, không chỉ trên trang đang tải.
@@ -18,7 +20,7 @@ const la = (dieu, got, want) => { if (JSON.stringify(got) !== JSON.stringify(wan
 
 /* Câu trả lời của một máy chủ chưa ai đặt gì: đã kèm mặc định thật. */
 const caiDat = { user_log_columns: 'time,key,model,result,latency,input,output,cost', session_ttl_days: '14', min_password_len: '8',
-  login_lock_after: '5', public_auth_rpm: '10', portal_path: '/user', full_log_retention_hours: '72' };
+  login_lock_after: '5', public_auth_rpm: '10', portal_path: '/user', full_log_retention_hours: '72', history_retention_days: '90' };
 const TRA = {
   '/settings': () => ({ settings: caiDat }),
   '/portal/status': () => ({ listening: true, api_port: 8317, api_addr: diaChiAPI, portal: { running: true, path: duongTrang, addr: '127.0.0.1:8788', tunnel_mode: 'off', ...duongHam } }),
@@ -112,6 +114,28 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   la('ô xoá trống gửi rỗng, để máy chủ dùng mặc định', await luu(), ['', '', '', '']);
   o.forEach(id => { t.tim(id).value = '0'; });
   la('số 0 chỉ có nghĩa ở trần xác thực', await luu(), ['', '', '', '0']);
+
+  /* ---- hạn giữ lịch sử: rút ngắn là xoá dữ liệu nên phải hỏi ---- */
+  const luuHan = async (dangCo, go) => {
+    caiDat.history_retention_days = dangCo;
+    await mo('settings');
+    t.tim('st-lichsu').value = go;
+    const n = gui('/settings').length;
+    t.chay('saveSettings()'); await nghi();
+    const guiNgay = gui('/settings').length > n;
+    if (!guiNgay) await bamXacNhan();
+    return [guiNgay, gui('/settings').pop().history_retention_days];
+  };
+  la('không đổi hạn giữ thì lưu ngay', await luuHan('90', '90'), [true, '90']);
+  la('kéo dài hạn giữ thì lưu ngay', await luuHan('90', '365'), [true, '365']);
+  la('chuyển sang giữ mãi thì lưu ngay', await luuHan('90', '0'), [true, '0']);
+  la('số máy chủ sẽ từ chối thì gửi thẳng để nhận lý do', await luuHan('90', '9'), [true, '9']);
+  la('rút ngắn hạn giữ thì hỏi trước', await luuHan('90', '30'), [false, '30']);
+  la('từ giữ mãi sang có hạn thì hỏi trước', await luuHan('0', '365'), [false, '365']);
+  la('xoá trống ô hạn giữ thì hỏi trước', await luuHan('365', ''), [false, '']);
+  la('đang giữ mãi mà không đụng tới thì lưu ngay', await luuHan('0', '0'), [true, '0']);
+  caiDat.history_retention_days = '90';
+  await mo('settings');
 
   /* ---- tắt tuyến nạp ví ---- */
   const nutTat = () => trang('id="st-tgsecret"').includes('tatTuyenNapVi()');

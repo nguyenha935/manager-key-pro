@@ -596,16 +596,22 @@ func (s *Server) keyStats(keyID string) (map[string]any, error) {
 		suyLuận, khôngPhânLoại       int64
 		giá, chưaThu                 int64
 	)
-	// Một câu cho bảng chốt tiền: nó ăn idx_settle_key.
+	// Một câu cho bảng chốt tiền: nó ăn idx_settle_key. Vế thứ hai của cả hai câu là phần
+	// cộng dồn của chi tiết đã xoá vì quá hạn giữ lịch sử.
 	if err := s.db.SQL().QueryRow(`
-		SELECT COUNT(*),
-		       COALESCE(SUM(CASE WHEN total_tokens = 0 THEN 1 ELSE 0 END), 0),
+		SELECT COALESCE(SUM(lines), 0), COALESCE(SUM(unmeasured_lines), 0),
 		       COALESCE(SUM(total_tokens), 0), COALESCE(SUM(uncached_input), 0),
 		       COALESCE(SUM(output), 0), COALESCE(SUM(cache_read), 0),
 		       COALESCE(SUM(cache_write), 0), COALESCE(SUM(reasoning), 0),
 		       COALESCE(SUM(unclassified), 0),
 		       COALESCE(SUM(cost_micro), 0), COALESCE(SUM(uncovered_micro), 0)
-		  FROM settlements WHERE key_id = ?`, keyID).
+		  FROM (SELECT 1 AS lines, total_tokens = 0 AS unmeasured_lines, total_tokens, uncached_input, output,
+		               cache_read, cache_write, reasoning, unclassified, cost_micro, uncovered_micro
+		          FROM settlements WHERE key_id = ?
+		        UNION ALL
+		        SELECT lines, unmeasured_lines, total_tokens, uncached_input, output,
+		               cache_read, cache_write, reasoning, unclassified, cost_micro, uncovered_micro
+		          FROM purged_settlement_totals WHERE key_id = ?)`, keyID, keyID).
 		Scan(&dòngChốt, &chưaĐo, &tổngToken, &vào, &ra, &đọc, &ghi,
 			&suyLuận, &khôngPhânLoại, &giá, &chưaThu); err != nil {
 		return nil, fmt.Errorf("đọc thống kê chốt tiền của key %s: %w", keyID, err)
@@ -617,13 +623,16 @@ func (s *Server) keyStats(keyID string) (map[string]any, error) {
 	)
 	// Một câu cho bảng request: nó ăn idx_requests_key_time.
 	if err := s.db.SQL().QueryRow(`
-		SELECT COUNT(*),
-		       COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
-		       COALESCE(SUM(CASE WHEN finalized_at IS NULL THEN 1 ELSE 0 END), 0),
-		       COALESCE(MIN(started_at), 0), COALESCE(MAX(started_at), 0)
-		  FROM requests WHERE key_id = ?`, keyID).
+		SELECT COALESCE(SUM(requests), 0), COALESCE(SUM(ok), 0), COALESCE(SUM(failed), 0),
+		       COALESCE(SUM(canceled), 0), COALESCE(SUM(inflight), 0),
+		       COALESCE(MIN(first_at), 0), COALESCE(MAX(last_at), 0)
+		  FROM (SELECT 1 AS requests, outcome = 'ok' AS ok, outcome = 'failed' AS failed,
+		               outcome = 'canceled' AS canceled, finalized_at IS NULL AS inflight,
+		               started_at AS first_at, started_at AS last_at
+		          FROM requests WHERE key_id = ?
+		        UNION ALL
+		        SELECT requests, ok, failed, canceled, 0, first_at, last_at
+		          FROM purged_request_totals WHERE key_id = ?)`, keyID, keyID).
 		Scan(&sốRequest, &xong, &hỏng, &đứt, &đangChạy, &mốcĐầu, &mốcCuối); err != nil {
 		return nil, fmt.Errorf("đọc thống kê request của key %s: %w", keyID, err)
 	}

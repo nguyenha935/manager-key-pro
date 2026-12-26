@@ -18,6 +18,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
+	"github.com/nguyenha935/manager-key-pro/internal/history"
 	"github.com/nguyenha935/manager-key-pro/internal/hostcfg"
 	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/keys"
@@ -406,6 +407,7 @@ func (a *App) mởVòngĐịnhKỳ() {
 		d.chạy("vòng hạn mức", a.quotaLoop)
 		d.chạy("vòng chốt lượt im lặng", a.staleLoop)
 		d.chạy("vòng nguồn model", a.modelSourceLoop)
+		d.chạy("vòng dọn lịch sử", a.historyLoop)
 	})
 }
 
@@ -439,6 +441,29 @@ func (a *App) staleLoop(ctx context.Context) {
 			log.Printf("[mkp] đã chốt %d request mà máy chủ im lặng quá %s", n, request.StaleAfter)
 		}
 	})
+}
+
+// historyInterval là nhịp dọn lịch sử quá hạn, historyRest là quãng nghỉ giữa hai mẻ của
+// một lượt. Lượt đầu chờ đủ một nhịp: người vừa cập nhật còn kịp đổi hạn giữ.
+const (
+	historyInterval = 30 * time.Minute
+	historyRest     = 200 * time.Millisecond
+)
+
+// historyLoop xoá chi tiết lượt gọi quá hạn giữ, xem gói history.
+func (a *App) historyLoop(ctx context.Context) {
+	địnhKỳ(ctx, historyInterval, func() { a.dọnLịchSử(ctx) })
+}
+
+func (a *App) dọnLịchSử(ctx context.Context) {
+	n, err := history.Sweep(ctx, a.DB, store.Now(), func(ctx context.Context) bool { return ngủ(ctx, historyRest) })
+	if n != (history.Report{}) {
+		log.Printf("[mkp] đã xoá lịch sử quá hạn giữ: %d request, %d dòng sổ hạn mức, %d lượt gọi không thuộc request nào",
+			n.Requests, n.Ledger, n.Attempts)
+	}
+	if err != nil {
+		log.Printf("[mkp] dọn lịch sử quá hạn giữ: %v", err)
+	}
 }
 
 // refreshInterval là khoảng giữa hai lượt làm tươi định kỳ.

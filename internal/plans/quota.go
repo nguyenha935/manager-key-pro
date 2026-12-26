@@ -45,6 +45,10 @@ const (
 	// chạy. Nó có mặt để đọc riêng sổ là hiểu được vì sao con số tụt về 0,
 	// không phải đối chiếu sang bảng khác mới đoán ra.
 	ActionCycle = "cycle"
+	// ActionArchive là tổng của những dòng sổ đã xoá vì quá hạn giữ lịch sử, xem
+	// FoldLedger. MoveQuota không nhận lý do này: nó không dịch hạn mức, nó thay chỗ
+	// cho những lần dịch cũ, nên vẫn nằm trong phép cộng ra used_amount.
+	ActionArchive = "archive"
 )
 
 // ErrNoRoom báo phép trừ không thực hiện được vì dòng không còn chỗ, không còn
@@ -114,7 +118,7 @@ func actionAxis(action string) (int, bool) {
 // biến và các màn hình cộng sổ đọc hàm này thay vì tự chép lại danh sách.
 func AffectsUsed(action string) bool {
 	axis, known := actionAxis(action)
-	return known && axis == axisUsed
+	return known && axis == axisUsed || action == ActionArchive
 }
 
 // MoveQuota là hàm DUY NHẤT đổi used_amount hay total_amount, và nó ghi một

@@ -267,16 +267,18 @@ func freeServed(db *store.DB, models []string) map[string]freeCount {
 	if len(models) == 0 {
 		return out
 	}
-	args := make([]any, 0, len(models)+1)
+	args := make([]any, 0, len(models))
 	for _, m := range models {
 		args = append(args, m)
 	}
-	args = append(args, "%\"origin\":\""+OriginUnpricedFree+"\"%")
+	in := `model IN (?` + strings.Repeat(",?", len(models)-1) + `)`
 	rows, errQuery := db.SQL().Query(`
-		SELECT model, count(*), COALESCE(sum(total_tokens), 0)
-		  FROM settlements
-		 WHERE model IN (?`+strings.Repeat(",?", len(models)-1)+`) AND rate_json LIKE ?
-		 GROUP BY model`, args...)
+		SELECT model, SUM(n), SUM(t) FROM (
+			SELECT model, 1 AS n, total_tokens AS t FROM settlements WHERE `+in+` AND rate_json LIKE ?
+			UNION ALL
+			SELECT model, free_lines, free_tokens FROM purged_settlement_totals WHERE `+in+` AND free_lines > 0)
+		 GROUP BY model`,
+		append(append(args, "%\"origin\":\""+OriginUnpricedFree+"\"%"), args...)...)
 	if errQuery != nil {
 		return out
 	}

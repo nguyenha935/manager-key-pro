@@ -319,6 +319,15 @@ are then at `http://<server IP>:8788/v1/embeddings`, Rerank at
 `http://<server IP>:8788/v1/systemone`, and Gemini Live at
 `ws://<server IP>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 
+### Data size
+
+Details of each call are kept for 90 days and then deleted. Balances, used quota and all-time totals stay the same. Change
+this in **System · Settings · Keep history**: 30 days at least, 0 keeps everything forever. The cleanup runs every 30
+minutes, the first time 30 minutes after CPA starts.
+
+The `mkp.db` file does not shrink after a cleanup: the free space is reused for new data, so the file stops growing at some
+size. Backups only contain the data that is left.
+
 ### Updating and rolling back
 
 **Before updating**, create a backup in **System · Backup** and store it on another

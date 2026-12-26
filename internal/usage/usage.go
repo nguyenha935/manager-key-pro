@@ -307,8 +307,10 @@ func Report(db *store.DB, in Input) (map[string]any, error) {
 	// Con số "toàn thời gian" phải chịu ĐÚNG phạm vi của người hỏi: nói với một
 	// người dùng rằng hệ có 7.500 request là trả lời câu hỏi của người khác.
 	điềuKiện, đếmArgs := phạmViRequest(in.UserID, in.KeyID)
-	if err := db.SQL().QueryRow(`SELECT COUNT(1), COALESCE(MAX(started_at), 0) FROM requests`+điềuKiện,
-		đếmArgs...).Scan(&allTime, &latestAt); err != nil {
+	if err := db.SQL().QueryRow(`SELECT COALESCE(SUM(n), 0), COALESCE(MAX(t), 0) FROM (
+			SELECT COUNT(1) AS n, MAX(started_at) AS t FROM requests`+điềuKiện+`
+			UNION ALL SELECT SUM(requests), MAX(last_at) FROM purged_request_totals`+điềuKiện+`)`,
+		append(đếmArgs, đếmArgs...)...).Scan(&allTime, &latestAt); err != nil {
 		return nil, fmt.Errorf("đếm toàn bộ request: %w", err)
 	}
 
