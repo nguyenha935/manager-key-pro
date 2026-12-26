@@ -34,6 +34,7 @@ func TestCaiDatChuaDatTraMacDinhThat(t *testing.T) {
 		"public_auth_rpm":          "10",
 		"portal_path":              "/user",
 		"full_log_retention_hours": "72",
+		"history_retention_days":   "90",
 	}
 	app := newTestApp(t)
 	canh := func(lúc string, got map[string]string) {
@@ -57,5 +58,23 @@ func TestCaiDatChuaDatTraMacDinhThat(t *testing.T) {
 	got := đọcCàiĐặt(t, app, "POST", []byte(`{"public_auth_rpm":"0","session_ttl_days":"30","user_log_columns":"time,provider"}`))
 	if got["public_auth_rpm"] != "0" || got["session_ttl_days"] != "30" || got["user_log_columns"] != "time,provider" {
 		t.Errorf("giá trị đã đặt bị thay: %v", got)
+	}
+}
+
+// TestHanGiuLichSuSaiThiKhongGhi: con số này quyết định dữ liệu nào bị xoá, nên giá trị
+// ngoài khoảng bị từ chối nguyên cả lô, còn 0 là giữ mãi và phải ghi được.
+func TestHanGiuLichSuSaiThiKhongGhi(t *testing.T) {
+	app := newTestApp(t)
+	for _, sai := range []string{"9", "-1", "abc", "99999"} {
+		thân, _ := json.Marshal(map[string]string{"history_retention_days": sai, "session_ttl_days": "33"})
+		if status, body := call(t, app, "POST", "/settings", thân); status != http.StatusBadRequest {
+			t.Errorf("hạn giữ %q trả %d: %s", sai, status, body)
+		}
+	}
+	if got := đọcCàiĐặt(t, app, "GET", nil); got["history_retention_days"] != "90" || got["session_ttl_days"] != "14" {
+		t.Errorf("lô bị từ chối vẫn ghi: %v", got)
+	}
+	if got := đọcCàiĐặt(t, app, "POST", []byte(`{"history_retention_days":"0"}`)); got["history_retention_days"] != "0" {
+		t.Errorf("giữ mãi ghi thành %q", got["history_retention_days"])
 	}
 }

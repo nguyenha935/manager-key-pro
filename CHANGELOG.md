@@ -1,5 +1,17 @@
 # Nhật ký thay đổi
 
+## 1.7.0
+
+**Đọc trước khi cập nhật.** Bản này tự xoá chi tiết lượt gọi cũ hơn 90 ngày. Muốn giữ mãi thì vào Hệ thống · Cài đặt,
+đặt «Giữ lịch sử» là 0 trong vòng 30 phút sau khi cập nhật, trước lượt xoá đầu tiên.
+
+### Thêm
+
+- **Hạn giữ lịch sử lượt gọi**, mặc định 90 ngày, bằng mốc dài nhất của màn thống kê. Quá hạn thì dòng log, từng lần gọi
+  nhà cung cấp, dòng trừ tiền và sổ hạn mức của lượt ấy tự xoá, nên tệp dữ liệu không to mãi. Số dư ví, hạn mức đã dùng,
+  các tổng từ trước tới nay và phần đã dùng dưới trần trọn đời không đổi. Đặt 0 là giữ mãi, ngắn nhất là 30 ngày.
+- Có trần tính trên kỳ dài hơn hạn giữ thì lịch sử được giữ đủ kỳ ấy.
+
 ## 1.6.0
 
 ### Thêm

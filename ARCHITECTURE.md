@@ -48,6 +48,21 @@ mang nghĩa đó.
 Khung nhìn `request_view` là bề mặt đọc DUY NHẤT của mọi màn hình hiển thị số
 liệu request. Tiền chỉ có một nguồn, và khung nhìn đó là chỗ duy nhất cộng nó.
 
+## Hạn giữ lịch sử: cộng dồn rồi mới xoá
+
+Chi tiết của một lượt giữ `history_retention_days` ngày (mặc định 90, 0 là giữ mãi). Quá hạn thì gói `history` cộng nó vào
+ba bảng `purged_request_totals`, `purged_settlement_totals`, `purged_attempt_totals` rồi xoá, **trong cùng một giao dịch**.
+Mọi câu hỏi không gắn với khoảng thời gian (ô đầu trang Tổng quan, tổng của key, lượt của credential, trần trọn đời) đọc
+bảng gốc cộng bảng cộng dồn; câu hỏi có khoảng thời gian chỉ đọc bảng gốc.
+
+- **Sổ hạn mức gộp chứ không chỉ xoá.** `used_amount` bằng tổng sổ của chu kỳ đang chạy, nên phần quá hạn của chu kỳ ấy ở
+  lại thành một dòng `archive` (`plans.FoldLedger`). Dòng của người vận hành và dấu mốc chu kỳ không bao giờ xoá.
+- **Trần có cửa sổ kéo hạn giữ dài theo.** Trần cộng lại từ sổ chốt chứ không có bộ đếm, nên không dòng nào còn nằm trong
+  cửa sổ dài nhất bị xoá (`history.Cutoff`).
+- **Giá trị cài đặt hỏng thì không xoá gì.** Rơi về mặc định ở đây là xoá theo một con số không ai đặt.
+- Mỗi mẻ 50 request hay 500 dòng sổ, nghỉ 200 mili giây giữa hai mẻ: SQLite chỉ cho một người ghi, và người chờ là request
+  của khách. Đo trên bản sao 357 nghìn request: phần lớn mẻ dưới 0,1 giây.
+
 ## Chốt tiền: một hàm, một cửa
 
 Ba đường có quyền chốt một request:
@@ -225,7 +240,7 @@ chỉ kiểm độ dài nên không thấy ca thứ ba, và ca thứ ba đã x�
 trạng thái đi ra `/health` thành `secret_fault`, và ô tình trạng của trang quản
 trị - có mặt ở mọi trang - chuyển đỏ theo nó.
 
-## Vòng nền: bốn ticker định kỳ
+## Vòng nền: năm ticker định kỳ
 
 1. **`refreshLoop`** — `internal/core/app.go`, nhịp `refreshInterval` = 6 giờ.
    Mỗi lượt: đồng bộ giá, làm tươi tỷ giá, đo lại tỷ lệ ký tự trên token, quét
@@ -241,6 +256,8 @@ trị - có mặt ở mọi trang - chuyển đỏ theo nó.
    chat im lặng quá `StaleAfter` (1 giờ) theo số liệu đã gom.
 4. **`modelSourceLoop`** — `internal/core/app.go`, nhịp 1 phút, xả bản đồ nguồn
    của từng model xuống `model_sources` ngoài đường nóng.
+5. **`historyLoop`** — `internal/core/app.go`, nhịp `historyInterval` = 30 phút, xoá
+   chi tiết lượt gọi quá hạn giữ. Lượt đầu chờ đủ một nhịp.
 
 Mọi vòng chỉ được khởi chạy một lần qua `sync.Once` (`mởVòngĐịnhKỳ`). Bản trước có hai vòng quét chạy suốt vòng đời tiến
 trình, một trong hai nằm trên đường đọc màn hình tổng quan và chạy ba giây một

@@ -5603,6 +5603,9 @@ function sysSettings(s, cổng){
     + '<div class="card"><div class="card-head"><div><h3>Chọn credential</h3><p>Áp cho lưu lượng mang key của hệ này. Request không mang key thì máy chủ tự chọn như thường.</p></div></div><div class="card-pad field-grid">'
     + row('st-skipcan', 'Bỏ qua credential nhà cung cấp khai đã dùng hết', 'Mặc định tắt. Bật thì một credential có bể hạn mức còn hạn mà đã dùng 100% sẽ không được chọn.', boolSetting(s.skip_exhausted_credentials))
     + '<div class="f12"><span class="help">Máy chủ đã có cơ chế riêng nhưng nó phản ứng SAU khi ăn 429: hạ cooldown rồi tự phục hồi. Nút này chặn TRƯỚC, bằng con số nhà cung cấp tự khai, nên nó tiết kiệm đúng cái lượt gọi chắc chắn bị từ chối. Hai cơ chế không trùng nhau và cái này không tắt cái kia.<br>Bốn cửa cho qua, cố ý nghiêng về phía cho qua: nhà cung cấp <b>không khai</b> con số thì không bỏ qua, bể đã <b>qua mốc làm mới</b> thì không bỏ qua, chưa dò lần nào thì không bỏ qua, và <b>cạn cả thì vẫn thử</b> chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.<br>Ngưỡng là đúng 100%. Muốn chặn sớm hơn thì đặt trần phần trăm trên từng credential đã gán của key, chỗ con số hiện ra trên màn hình.</span></div></div></div>'
+    + '<div class="card"><div class="card-head"><div><h3>Lịch sử lượt gọi</h3><p>Quá hạn thì chi tiết từng lượt tự xoá để tệp dữ liệu không to mãi. Số dư ví, hạn mức đã dùng và các tổng từ trước tới nay giữ nguyên.</p></div></div><div class="card-pad field-grid">'
+    + '<div class="f4">'+ctl('Giữ lịch sử (ngày)', inp('st-lichsu', _hanGiu = s.history_retention_days, '', 'number', 'min="0"'))+'</div>'
+    + '<div class="f8"><span class="help"><b>Đặt 0 là giữ mãi</b>, ngắn nhất là 30 ngày. Phần bị xoá gồm dòng log, từng lần gọi nhà cung cấp, dòng trừ tiền và sổ hạn mức của lượt quá hạn. Biểu đồ dài nhất xem được 90 ngày. Có trần tính trên kỳ dài hơn hạn này thì lịch sử được giữ đủ kỳ ấy.</span></div></div></div>'
     + '<div class="card"><div class="card-head"><div><h3>Telegram</h3><p>Hai việc rời nhau: nút đăng nhập bằng Telegram trên trang người dùng, và một tuyến để bot của mình tự nạp ví. Ô để trống là giữ nguyên cái đang có.</p></div></div><div class="card-pad field-grid">'
     /* Không còn bước nào ở BotFather: plugin tự đặt webhook của bot về trang,
      * và đăng nhập không còn đi qua Telegram Login Widget (bước /setdomain
@@ -5633,18 +5636,26 @@ function tatTuyenNapVi(){
 }
 /* Ô số để trống hay bằng 0 gửi chuỗi rỗng: máy chủ dùng số mặc định của chính nó. */
 const soHoacMacDinh = id => String(Math.max(0, parseInt(val(id))||0) || '');
+/* Hạn giữ lịch sử máy chủ đang dùng, để biết lần lưu này có rút ngắn nó hay không. */
+let _hanGiu = '';
 async function saveSettings(){
-  /* Riêng ô trần xác thực giữ số 0: 0 nghĩa là bỏ chặn. */
-  const authRPM = val('st-authrpm').trim();
+  /* Hai ô giữ số 0: trần xác thực 0 là bỏ chặn, hạn giữ lịch sử 0 là giữ mãi. */
+  const authRPM = val('st-authrpm').trim(), lichSu = val('st-lichsu').trim();
   const body = { ui_language: val('st-ngu'), portal_language_auto: checked('st-ngumay') ? 'true' : 'false', registration_open: checked('st-reg') ? 'true' : 'false', require_approval: checked('st-approve') ? 'true' : 'false', min_password_len: soHoacMacDinh('st-minpw'), login_lock_after: soHoacMacDinh('st-lock'), session_ttl_days: soHoacMacDinh('st-ttl'),
     registration_require_invite: checked('st-invite') ? 'true' : 'false',
     public_auth_rpm: authRPM === '' ? '' : String(Math.max(0, parseInt(authRPM)||0)),
+    history_retention_days: lichSu === '' ? '' : String(Math.max(0, parseInt(lichSu)||0)),
     trusted_ip_header: val('st-ipheader').trim(),
     skip_exhausted_credentials: checked('st-skipcan') ? 'true' : 'false',
     telegram_bot_username: val('st-tgname').trim().replace(/^@/, '') };
   if (val('st-tgtoken').trim()) body.telegram_bot_token = val('st-tgtoken').trim();
   if (val('st-tgsecret').trim()) body.telegram_webhook_secret = val('st-tgsecret').trim();
-  try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); }
+  const luu = async () => { try { await apiPost('/settings', body); ok('Đã lưu cài đặt', 'Áp dụng ngay'); navigate('system'); } catch(e){ fail(e); } };
+  const cu = Number(_hanGiu), moi = Number(body.history_retention_days);
+  /* Dưới 30 thì chưa có gì để hỏi: 0 là giữ mãi, còn lại máy chủ từ chối kèm lý do. */
+  if (lichSu === String(_hanGiu) || (lichSu !== '' && (moi < 30 || (cu > 0 && moi >= cu)))) return luu();
+  confirmDialog('Rút ngắn hạn giữ lịch sử', lichSu === '' ? 'Ô để trống dùng hạn mặc định. Chi tiết các lượt gọi cũ hơn hạn ấy sẽ bị xoá và không lấy lại được, trừ khi có bản sao lưu.'
+    : 'Chi tiết các lượt gọi cũ hơn '+moi+' ngày sẽ bị xoá và không lấy lại được, trừ khi có bản sao lưu.', 'Lưu và xoá', luu, true);
 }
 
 /* ===== Tab Giao diện: ảnh nền của cả hai trang =====

@@ -309,6 +309,15 @@ khi đó ở `http://<IP máy chủ>:8788/v1/embeddings`, Rerank ở
 `http://<IP máy chủ>:8788/v1/systemone`, Gemini Live ở
 `ws://<IP máy chủ>:8788/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`.
 
+### Dung lượng dữ liệu
+
+Chi tiết từng lượt gọi giữ 90 ngày rồi tự xoá; số dư, hạn mức đã dùng và các tổng từ trước tới nay giữ nguyên. Đổi ở
+**Hệ thống · Cài đặt · Giữ lịch sử**: ngắn nhất 30 ngày, 0 là giữ mãi. Lượt xoá chạy mỗi 30 phút, lượt đầu tiên sau khi
+CPA khởi động 30 phút.
+
+Tệp `mkp.db` không tự nhỏ lại sau khi xoá: chỗ trống được dùng lại cho dữ liệu mới, nên tệp dừng ở một cỡ. Bản sao lưu
+thì chỉ mang phần dữ liệu còn lại.
+
 ### Cập nhật và lùi bản
 
 **Trước khi cập nhật**, tạo một bản sao lưu ở **Hệ thống · Sao lưu** và cất ở máy

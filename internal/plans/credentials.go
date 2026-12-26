@@ -275,20 +275,33 @@ func CredentialUsage(db *store.DB, groupID string, c Credential) (int64, error) 
 		tham = []any{groupID}
 	}
 
-	cột := BilledColumn(c.CapDimension)
-	từ := int64(0)
-	if c.CapWindowHours > 0 {
-		từ = store.Now() - c.CapWindowHours*3600*1000
-	}
 	khớp, thamKhớp := SettledBy(c.AccountRef)
-	câu := `SELECT ` + cột + ` FROM settlements WHERE ` + trục + ` AND settled_at >= ? AND ` + khớp
-	tham = append(append(tham, từ), thamKhớp...)
-	var dùng int64
-	if err := db.SQL().QueryRow(câu, tham...).Scan(&dùng); err != nil {
+	dùng, err := BilledUsed(db, c.CapDimension, c.CapWindowHours, trục+` AND `+khớp, append(tham, thamKhớp...))
+	if err != nil {
 		return 0, fmt.Errorf("đọc phần đã rút từ credential %s (phạm vi %s): %w",
 			c.AccountRef, phạmVi, err)
 	}
 	return dùng, nil
+}
+
+// BilledUsed cộng phần đã trừ của các dòng chốt khớp where trong windowHours giờ gần
+// nhất; 0 giờ là trọn đời. Trọn đời thì cộng cả phần của những dòng đã xoá vì quá hạn
+// giữ lịch sử: purged_settlement_totals mang cùng tên cột, nên cùng một where.
+//
+// Trần có cửa sổ không cần phần ấy: hạn giữ luôn dài hơn cửa sổ dài nhất, xem
+// history.Cutoff.
+func BilledUsed(db *store.DB, dimension string, windowHours int64, where string, args []any) (int64, error) {
+	câu := `SELECT ` + BilledColumn(dimension) + ` FROM settlements WHERE ` + where
+	if windowHours > 0 {
+		câu += ` AND settled_at >= ?`
+		args = append(args, store.Now()-windowHours*3600*1000)
+	} else {
+		câu = `SELECT (` + câu + `) + (SELECT ` + BilledColumn(dimension) + ` FROM purged_settlement_totals WHERE ` + where + `)`
+		args = append(args, args...)
+	}
+	var dùng int64
+	err := db.SQL().QueryRow(câu, args...).Scan(&dùng)
+	return dùng, err
 }
 
 // BilledColumn là biểu thức cộng phần ĐÃ TRỪ của một đại lượng trên bảng chốt

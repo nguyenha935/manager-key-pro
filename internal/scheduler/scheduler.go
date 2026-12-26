@@ -494,18 +494,10 @@ func dropExhausted(db *store.DB, keyID string, list []weighted) []weighted {
 // đúng phần gói đã trừ ở lần tính (plans.BilledColumn), cùng một luật với trần
 // credential của gói.
 func BindingUsage(db *store.DB, keyID string, b Binding) (int64, error) {
-	column := plans.BilledColumn(b.CapDimension)
-	since := int64(0)
-	if b.CapWindowHours > 0 {
-		since = store.Now() - b.CapWindowHours*3600*1000
-	}
 	where, args := plans.SettledByAccount(b.AccountRef)
-	var used int64
-	errRow := db.SQL().QueryRow(`SELECT `+column+` FROM settlements
-		 WHERE key_id = ? AND settled_at >= ? AND `+where,
-		append([]any{keyID, since}, args...)...).Scan(&used)
-	if errRow != nil {
-		return 0, fmt.Errorf("đọc phần đã dùng của ràng buộc %s: %w", b.AccountRef, errRow)
+	used, err := plans.BilledUsed(db, b.CapDimension, b.CapWindowHours, `key_id = ? AND `+where, append([]any{keyID}, args...))
+	if err != nil {
+		return 0, fmt.Errorf("đọc phần đã dùng của ràng buộc %s: %w", b.AccountRef, err)
 	}
 	return used, nil
 }

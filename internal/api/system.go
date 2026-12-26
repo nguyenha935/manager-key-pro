@@ -14,6 +14,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/brand"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/history"
 	"github.com/nguyenha935/manager-key-pro/internal/ngonngu"
 	"github.com/nguyenha935/manager-key-pro/internal/portal"
 	"github.com/nguyenha935/manager-key-pro/internal/request"
@@ -81,6 +82,7 @@ func effectiveSettings(a *App) (map[string]string, error) {
 	}
 	defaults := portal.SettingDefaults()
 	defaults[settingFullLogHours] = strconv.Itoa(request.DefaultFullLogHours)
+	defaults[history.Setting] = strconv.Itoa(history.DefaultDays)
 	for key, value := range defaults {
 		if strings.TrimSpace(values[key]) == "" {
 			values[key] = value
@@ -104,6 +106,10 @@ func settingsSet(a *App, c *Ctx) (any, error) {
 	}
 	if len(in) == 0 {
 		return nil, fmt.Errorf("%w: không có khoá nào để ghi", errBadRequest)
+	}
+	// Con số này quyết định dữ liệu nào bị xoá, nên giá trị sai dừng ở đây.
+	if _, errDays := history.ParseDays(in[history.Setting]); errDays != nil {
+		return nil, fmt.Errorf("%w: %w", errBadRequest, errDays)
 	}
 	// Một giao dịch cho cả lô: ghi được nửa số khoá rồi hỏng sẽ để lại một cấu
 	// hình chưa từng ai đặt. Giá trị cũ đọc trong CÙNG giao dịch, nên sổ nói
@@ -164,7 +170,7 @@ var settingAuditValues = map[string]bool{
 	"min_password_len": true, "login_lock_after": true, "session_ttl_days": true,
 	"public_auth_rpm": true, "trusted_ip_header": true, "skip_exhausted_credentials": true,
 	"telegram_bot_username": true, "portal_public_url": true, "portal_path": true,
-	"user_log_columns": true, settingFullLogHours: true, "hold_multiplier_default": true,
+	"user_log_columns": true, settingFullLogHours: true, history.Setting: true, "hold_multiplier_default": true,
 	"log_mode_global": true, "tunnel_mode": true, "fx_mode": true, "fx_usd_vnd": true,
 	settingReferralMode: true, settingReferralTiers: true,
 	settingReferralFixed: true, settingReferralQualify: true,
@@ -250,19 +256,22 @@ func stats(a *App, c *Ctx) (any, error) {
 	// "Đã phục vụ" là request CÓ token, không phải mọi request: một lượt bị chặn
 	// ngay ở cổng vào không phục vụ gì cả, và gộp nó vào đây sẽ thổi mẫu số của
 	// mọi tỷ lệ trên màn hình.
+	//
+	// Mỗi câu dưới đây cộng thêm bảng purged_* tương ứng: phần cộng dồn của chi tiết đã
+	// xoá vì quá hạn giữ lịch sử, xem gói history.
 	errRow := a.DB.SQL().QueryRow(`
-		SELECT
-			COALESCE(SUM(CASE WHEN total_tokens > 0 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN charged_micro > 0 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN outcome = 'ok' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN outcome = 'canceled' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(total_tokens), 0),
-			COALESCE(SUM(cache_read + cache_write), 0),
-			COALESCE(SUM(cost_micro), 0),
-			COALESCE(MAX(started_at), 0),
-			COALESCE(SUM(CASE WHEN has_cache_control = 1 THEN 1 ELSE 0 END), 0)
-		  FROM request_view`).
+		SELECT COALESCE(SUM(served), 0), COALESCE(SUM(charged), 0), COALESCE(SUM(ok), 0),
+			COALESCE(SUM(failed), 0), COALESCE(SUM(canceled), 0), COALESCE(SUM(tokens), 0),
+			COALESCE(SUM(cached_tokens), 0), COALESCE(SUM(cost_micro), 0),
+			COALESCE(MAX(last_at), 0), COALESCE(SUM(cache_asked), 0)
+		  FROM (SELECT total_tokens > 0 AS served, charged_micro > 0 AS charged, outcome = 'ok' AS ok,
+		               outcome = 'failed' AS failed, outcome = 'canceled' AS canceled, total_tokens AS tokens,
+		               cache_read + cache_write AS cached_tokens, cost_micro, started_at AS last_at,
+		               has_cache_control = 1 AS cache_asked
+		          FROM request_view
+		        UNION ALL
+		        SELECT served, charged, ok, failed, canceled, tokens, cached_tokens, cost_micro, last_at, cache_asked
+		          FROM purged_request_totals)`).
 		Scan(&served, &billed, &okRequests, &failedRequests, &canceledRequests, &totalTokens, &cachedTokens, &totalCost,
 			&lastRequestAt, &cacheAsked)
 	if errRow != nil {
@@ -276,7 +285,9 @@ func stats(a *App, c *Ctx) (any, error) {
 		SELECT COALESCE(SUM(charged_quota_micro_equiv), 0),
 			COALESCE(SUM(charged_wallet_micro), 0),
 			COALESCE(SUM(uncovered_micro), 0)
-		  FROM settlements`).
+		  FROM (SELECT charged_quota_micro_equiv, charged_wallet_micro, uncovered_micro FROM settlements
+		        UNION ALL
+		        SELECT charged_quota_micro_equiv, charged_wallet_micro, uncovered_micro FROM purged_settlement_totals)`).
 		Scan(&costQuota, &costWallet, &costUnbilled)
 	if errSplit != nil {
 		return nil, fmt.Errorf("đọc thống kê theo đường thu: %w", errSplit)
@@ -370,9 +381,11 @@ type unbilledReason struct {
 func unbilledReasons(a *App) (map[string]*unbilledReason, error) {
 	rows, errQuery := a.DB.SQL().Query(`
 		SELECT COALESCE(NULLIF(uncovered_reason, ''), 'không ghi lý do'),
-			COUNT(1), COALESCE(MAX(settled_at), 0)
-		  FROM settlements
-		 WHERE uncovered_micro > 0
+			SUM(n), MAX(t)
+		  FROM (SELECT uncovered_reason, 1 AS n, settled_at AS t FROM settlements WHERE uncovered_micro > 0
+		        UNION ALL
+		        SELECT uncovered_reason, uncovered_lines, uncovered_last_at FROM purged_settlement_totals
+		         WHERE uncovered_lines > 0)
 		 GROUP BY 1`)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc lý do chưa thu: %w", errQuery)
@@ -623,10 +636,11 @@ type authCount struct{ ok, failed int64 }
 // cho nó.
 func attemptCountsByAuth(a *App) (map[string]*authCount, error) {
 	rows, errQuery := a.DB.SQL().Query(`
-		SELECT auth_id,
-			COALESCE(SUM(CASE WHEN failed = 0 THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN failed = 1 THEN 1 ELSE 0 END), 0)
-		  FROM attempts WHERE auth_id <> '' GROUP BY auth_id`)
+		SELECT auth_id, SUM(ok), SUM(failed)
+		  FROM (SELECT auth_id, failed = 0 AS ok, failed = 1 AS failed FROM attempts WHERE auth_id <> ''
+		        UNION ALL
+		        SELECT auth_id, ok, failed FROM purged_attempt_totals)
+		 GROUP BY auth_id`)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đếm lượt gọi theo credential: %w", errQuery)
 	}

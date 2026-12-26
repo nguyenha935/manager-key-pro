@@ -238,7 +238,9 @@ func analyticsLive(a *App, now int64, keyID, userID string) (map[string]any, err
 		return nil, fmt.Errorf("đếm request đang chạy: %w", err)
 	}
 	if err := a.DB.SQL().QueryRow(
-		`SELECT COALESCE(MAX(started_at), 0) FROM requests WHERE `+loc, locArgs...).Scan(&lastRequest); err != nil {
+		`SELECT COALESCE(MAX(t), 0) FROM (SELECT MAX(started_at) AS t FROM requests WHERE `+loc+`
+			UNION ALL SELECT MAX(last_at) FROM purged_request_totals WHERE `+loc+`)`,
+		append(locArgs, locArgs...)...).Scan(&lastRequest); err != nil {
 		return nil, fmt.Errorf("đọc mốc gọi cuối: %w", err)
 	}
 
