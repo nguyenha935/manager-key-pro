@@ -127,7 +127,7 @@ func TestTatPluginChotNotLuotGhiHong(t *testing.T) {
 // không ví cạn vẫn qua cổng.
 func TestTenComboKemMucVanGiuCho(t *testing.T) {
 	h := newHarness(t)
-	h.engine.Combos = comboGiả{"bo-ba": {testModel}}
+	h.engine.Combos = comboCố{"bo-ba": {testModel}}
 	if _, err := h.db.SQL().Exec(`UPDATE keys SET overflow_to_wallet = 1`); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,3 @@ func TestTenModelNhieuDangBiTuChoiNgay(t *testing.T) {
 		t.Errorf("ghi %d tên vào bảng chưa có giá (%v)", n, err)
 	}
 }
-
-type comboGiả map[string][]string
-
-func (c comboGiả) Targets(model string) []string { return c[model] }

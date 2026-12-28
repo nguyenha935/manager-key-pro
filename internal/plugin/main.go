@@ -157,8 +157,9 @@ func hostRPC(method string, request any) ([]byte, error) {
 		OK     bool            `json:"ok"`
 		Result json.RawMessage `json:"result"`
 		Error  *struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code       string `json:"code"`
+			Message    string `json:"message"`
+			HTTPStatus int    `json:"http_status"`
 		} `json:"error"`
 	}
 	if errUnmarshal := json.Unmarshal(raw, &env); errUnmarshal != nil {
@@ -166,15 +167,27 @@ func hostRPC(method string, request any) ([]byte, error) {
 	}
 	if !env.OK {
 		if env.Error != nil {
-			return nil, fmt.Errorf("host %s: %s: %s", method, env.Error.Code, env.Error.Message)
+			return nil, &HostError{Method: method, Code: env.Error.Code,
+				Message: env.Error.Message, HTTPStatus: env.Error.HTTPStatus}
 		}
 		return nil, fmt.Errorf("host %s returned not-ok", method)
 	}
 	return env.Result, nil
 }
 
+// HostError là lỗi host trả cho một lời gọi ngược, giữ nguyên câu chữ và mã HTTP của nó.
+type HostError struct {
+	Method, Code, Message string
+	HTTPStatus            int
+}
+
+func (e *HostError) Error() string {
+	return "host " + e.Method + ": " + e.Code + ": " + e.Message
+}
+
 // HostRPC là hostRPC mở ra cho phần lõi gọi ngược về host: "host.auth.list" cho
-// danh mục, "host.auth.get" và "host.http.do" cho phép dò hạn mức.
+// danh mục, "host.auth.get" và "host.http.do" cho phép dò hạn mức, "host.model.*" và
+// "host.stream.*" cho combo.
 func HostRPC(method string, request any) ([]byte, error) { return hostRPC(method, request) }
 
 //export cliproxyPluginFree
@@ -190,7 +203,7 @@ func cliproxyPluginShutdown() {
 	if handlers == nil {
 		return
 	}
-	if errClose := handlers.Close(); errClose != nil {
+	if errClose := handlers.Shutdown(); errClose != nil {
 		log.Printf("[mkp] shutdown: %v", errClose)
 	}
 }
@@ -215,15 +228,23 @@ var dispatch = map[string]func(Handlers, []byte) ([]byte, error){
 	"request.complete":                func(h Handlers, payload []byte) ([]byte, error) { return h.Complete(payload) },
 	"usage.handle":                    func(h Handlers, payload []byte) ([]byte, error) { return h.Usage(payload) },
 	"scheduler.pick":                  func(h Handlers, payload []byte) ([]byte, error) { return h.SchedulerPick(payload) },
+	"model.register":                  func(h Handlers, _ []byte) ([]byte, error) { return h.ModelRegister() },
+	"model.route":                     func(h Handlers, payload []byte) ([]byte, error) { return h.ModelRoute(payload) },
+	"executor.execute":                func(h Handlers, payload []byte) ([]byte, error) { return h.ExecutorExecute(payload) },
+	"executor.execute_stream":         func(h Handlers, payload []byte) ([]byte, error) { return h.ExecutorExecuteStream(payload) },
+	"executor.count_tokens":           func(h Handlers, _ []byte) ([]byte, error) { return h.ExecutorCountTokens() },
 	"management.register":             func(h Handlers, _ []byte) ([]byte, error) { return h.ManagementRegister() },
 	"management.handle":               func(h Handlers, payload []byte) ([]byte, error) { return h.ManagementHandle(payload) },
 }
 
 func handleMethod(method string, payload []byte) ([]byte, error) {
-	// frontend_auth.identifier là hằng số của ABI, không phải nghiệp vụ: nó trả
-	// lời được cả khi phần lõi chưa gắn, nên nó đứng trước mọi kiểm tra khác.
-	if method == "frontend_auth.identifier" {
+	// Hai mã định danh là hằng số của ABI, không phải nghiệp vụ: chúng trả lời được
+	// cả khi phần lõi chưa gắn, nên đứng trước mọi kiểm tra khác.
+	switch method {
+	case "frontend_auth.identifier", "executor.identifier":
 		return okEnvelopeJSON(`{"identifier":"manager-key-pro"}`)
+	case "executor.http_request":
+		return errorEnvelope("unsupported_method", "executor.http_request is not supported by manager-key-pro"), nil
 	}
 	fn, known := dispatch[method]
 	if !known {
@@ -237,6 +258,9 @@ func handleMethod(method string, payload []byte) ([]byte, error) {
 	}
 	return fn(handlers, payload)
 }
+
+// comboFormats là mọi định dạng client CPA chuyển thẳng cho executor của plugin.
+var comboFormats = []string{"openai", "openai-response", "claude", "gemini", "codex", "antigravity", "interactions"}
 
 // RegistrationEnvelope dựng envelope đăng ký đầy đủ cho plugin.register VÀ
 // plugin.reconfigure. Nó ở đây, cạnh cổng cgo, vì hai lý do: schema_version và
@@ -266,6 +290,15 @@ func RegistrationEnvelope(metadata any) ([]byte, error) {
 			"usage_plugin":                true,
 			"request_lifecycle_plugin":    true,
 			"management_api":              true,
+			// Combo: model.route nhận tên gọi, executor chạy nó qua host.model.execute. Phạm
+			// vi static nghĩa là không cần credential nào của riêng plugin. Thiếu một định dạng
+			// ở đây thì CPA bỏ lời nhận của model.route mà chỉ ghi một dòng cảnh báo.
+			"model_registrar":         true,
+			"model_router":            true,
+			"executor":                true,
+			"executor_model_scope":    "static",
+			"executor_input_formats":  comboFormats,
+			"executor_output_formats": comboFormats,
 		},
 	}
 	raw, errMarshal := json.Marshal(reg)

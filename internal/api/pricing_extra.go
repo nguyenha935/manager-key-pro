@@ -59,7 +59,8 @@ type effectivePriceRow struct {
 	HoldOwn         *float64 `json:"hold_own,omitempty"`
 	HoldFrom        string   `json:"hold_from,omitempty"`
 	PricingRevision string   `json:"pricing_revision,omitempty"`
-	// Origin: như pricing.Resolved, cộng "unpriced" khi chưa nơi nào có giá.
+	// Origin: như pricing.Resolved, cộng "unpriced" khi chưa nơi nào có giá và "combo"
+	// khi tên là một combo, tính theo model đã phục vụ.
 	Origin string `json:"origin"`
 	// AdminSet đúng khi model có hàng trong bảng giá của admin.
 	//
@@ -187,7 +188,9 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 			AdminSet: adminModels[pricing.Canonical(model)], Served: isServed,
 			Origin: "unpriced",
 		}
-		if resolved, errResolve := pricing.Resolve(a.DB, model); errResolve == nil {
+		if _, own := a.Combo.Book().Find(model); own || ownedBy == ownerRouter {
+			row.Origin = "combo"
+		} else if resolved, errResolve := pricing.Resolve(a.DB, model); errResolve == nil {
 			row.Origin = resolved.Origin
 			row.InputPerMtok = resolved.InputPerMtok
 			row.OutputPerMtok = resolved.OutputPerMtok
@@ -209,6 +212,9 @@ func pricingEffective(a *App, c *Ctx) (any, error) {
 	}
 	for _, h := range served {
 		add(h.model, h.ownedBy, h.provider, true)
+	}
+	for _, c := range a.Combo.Book().All() {
+		add(c.Alias, ownerSelf, ownerSelf, true)
 	}
 	for model := range adminModels {
 		add(model, "", "", false)

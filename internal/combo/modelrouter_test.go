@@ -1,4 +1,4 @@
-package catalog
+package combo
 
 import (
 	"os"
@@ -46,7 +46,7 @@ func ghiCấuHình(t *testing.T, path, nộiDung string, mốc time.Time) {
 func TestDocComboModelRouter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	ghiCấuHình(t, path, cấuHìnhCombo, time.Unix(1_700_000_000, 0))
-	src := NewComboSource(func() string { return path })
+	src := NewRouter(func() string { return path })
 
 	if got := src.Targets("bao-an"); !reflect.DeepEqual(got, []string{"gpt-6-astra", "claude-opus-5"}) {
 		t.Fatalf("đích của bao-an %v", got)
@@ -75,7 +75,7 @@ plugins:
           targets:
             - model: gpt-6-astra
 `, time.Unix(1_700_000_000, 0))
-	if got := NewComboSource(func() string { return path }).Targets("bao-an"); len(got) != 0 {
+	if got := NewRouter(func() string { return path }).Targets("bao-an"); len(got) != 0 {
 		t.Fatalf("plugin tắt mà vẫn trả đích %v", got)
 	}
 }
@@ -92,7 +92,7 @@ func TestComboĐọcLạiKhiĐổiĐườngDẫn(t *testing.T) {
 	// Cùng độ dài với cấuHìnhCombo: chỉ đổi đích của Bao-An.
 	ghiCấuHình(t, mới, strings.Replace(cấuHìnhCombo, "gpt-6-astra", "gpt-6-ASTRA", 1), mốc)
 	path := cũ
-	src := NewComboSource(func() string { return path })
+	src := NewRouter(func() string { return path })
 	if got := src.Targets("bao-an"); !reflect.DeepEqual(got, []string{"gpt-6-astra", "claude-opus-5"}) {
 		t.Fatalf("tệp cũ: %v", got)
 	}

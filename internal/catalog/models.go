@@ -346,3 +346,12 @@ func ServedLookup(db *store.DB) func(string) (bool, bool) {
 		return set[strings.TrimSpace(base)], true
 	}
 }
+
+// OwnerOf trả owned_by của một model trong danh sách CPA đang phục vụ, bỏ qua hoa thường và hậu tố
+// mức suy luận; rỗng khi không có.
+func OwnerOf(db *store.DB, model string) string {
+	base, _, _ := tokens.SplitLevel(strings.TrimSpace(model))
+	var owner string
+	_ = db.SQL().QueryRow(`SELECT owned_by FROM host_models WHERE model = ? COLLATE NOCASE LIMIT 1`, base).Scan(&owner)
+	return owner
+}

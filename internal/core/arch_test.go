@@ -53,6 +53,9 @@ var layers = map[string]int{
 	// giao diện hẹp mà phần nối dây cài, nên nó KHÔNG nhập internal/plugin.
 	"internal/quota":  2,
 	"internal/policy": 2,
+	// Combo: kho, định tuyến và chạy. CPA đứng sau một giao diện hẹp nên nó không nhập
+	// internal/plugin.
+	"internal/combo":  2,
 	"internal/config": 2,
 	// Ảnh nền và bộ nền dựng sẵn: đọc ghi một bảng, không biết gì về tuyến.
 	"internal/ui": 2,

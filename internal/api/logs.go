@@ -151,7 +151,7 @@ const logFrom = `FROM request_view v `
 // tự chọn "lượt thành công tới sau cùng", nên hàng log và modal có thể đọc từ
 // một lượt khác lượt đã tính tiền.
 const logServed = `LEFT JOIN attempts h ON h.id = (SELECT id FROM attempts
-		WHERE request_id = v.request_id AND failed = 0 ` + request.ServedOrder + ` LIMIT 1)
+		WHERE request_id = v.request_id AND ` + request.ServedWhere + ` ` + request.ServedOrder + ` LIMIT 1)
 	LEFT JOIN attempt_traces x ON x.attempt_id = h.id `
 
 func scanLogRow(rows *sql.Rows) (logRow, error) {

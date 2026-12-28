@@ -126,7 +126,8 @@ Hai trang có tiếng Việt, tiếng Anh, tiếng Trung giản thể và phồn
 ### config.yaml của CPA
 
 MKP đọc tệp này để lấy danh mục credential, bảng giá theo nhà cung cấp, combo
-của model-router và cổng API của CPA. Nó tìm theo thứ tự:
+của plugin Model Router và cổng API của CPA. MKP không bao giờ ghi vào nó. Nó tìm
+theo thứ tự:
 
 1. Đường dẫn nhập tay ở **Hệ thống · Đường dẫn** (có hiệu lực ngay, không cần
    khởi động lại).
@@ -189,7 +190,7 @@ người dùng, mọi đường khác về CPA. Trang quản trị hiện **Đ�
 và mẫu cấu hình đã điền sẵn số của máy.
 
 `/v1/embeddings`, `/v1/rerank`, `/v2/rerank`, `/v1/systemone` và Gemini Live đi về
-cổng trang người dùng vì CPA không có bốn đường ấy; MKP tự phục vụ chúng, xem mục 4, 5 và 6.
+cổng trang người dùng vì CPA không có bốn đường ấy; MKP tự phục vụ chúng, xem mục 5, 6 và 7.
 
 **Trang quản trị của CPA không được ra Internet.** Proxy hay tunnel chạy cùng máy thì CPA thấy mọi
 lượt gọi đến từ `127.0.0.1`, nên `allow-remote: false` không chặn được người ngoài; ai gõ sai khoá
@@ -350,7 +351,32 @@ rõ là không chụp được. Để lùi:
 Bản mới không nâng bậc thì bỏ bước 2. Chạy ổn rồi thì xoá được tệp
 `truoc-v…`.
 
-## 4. Embeddings
+## 4. Combo
+
+Combo là một tên gọi trỏ tới nhiều model. Khách gọi tên ấy như gọi một model; model đầu lỗi hay hết lượt thì MKP chuyển
+sang model kế, và cho model vừa lỗi cooldown.
+
+Mở **Bảng giá · Combo**, bấm **Tạo combo**, đặt tên rồi xếp các model theo thứ tự muốn dùng. Combo gọi được ngay sau khi lưu.
+
+- **Chuyển sang model kế** khi model trước trả 401, 402, 403, 404, 408, 429, mọi mã từ 500, mất kết nối, hoặc không còn
+  nguồn nào. Yêu cầu sai (400, 409, 413, 422) thì trả lỗi ngay, vì model nào cũng sẽ trả như vậy.
+- **Khách đã nhận chữ thì không chuyển nữa**: luồng đứt giữa chừng kết thúc bằng lỗi.
+- **Mọi model đều hỏng** thì khách nhận 503; mọi model đang cooldown thì nhận 429.
+- **Tiền** tính theo model đã trả lời, một lần cho mỗi lượt gọi.
+- **Danh sách model cho phép** của key và gói xét tên combo. Cho phép `combo-a` là đủ, không cần thêm từng model bên trong.
+- **Giới hạn nhà cung cấp và credential** của key, của gói vẫn áp cho từng model bên trong.
+- Trong danh sách model của Codex, Claude Code và Gemini, combo mới hiện sau lần CPA nạp lại cấu hình kế tiếp.
+
+### Chuyển từ plugin Model Router
+
+1. Ở tab Combo, bấm **Nhập từ Model Router**, xem trước rồi chọn combo cần nhập. Chúng được tạo ở trạng thái tắt, nên
+   Model Router vẫn đang phục vụ.
+2. Bật từng combo. MKP nhận tên ấy ngay; tắt đi thì Model Router nhận lại ngay.
+3. Đủ rồi thì tắt plugin Model Router trong CPA vào lúc không có lượt gọi nào: CPA cắt những lượt nó đang chạy dở.
+
+Muốn lùi về bản MKP không có combo thì bật lại Model Router trước, rồi mới lùi.
+
+## 5. Embeddings
 
 CPA không có đường `/v1/embeddings` (đã đọc tới bản 8.0.29). MKP phục vụ nó
 trên cổng trang người dùng, bằng **chính credential khai trong `config.yaml`
@@ -414,7 +440,7 @@ CPA, hoặc khi tệp ấy đang sai; khoá đã đọc từ `config.yaml` trư�
 cấp nào không khai số token (đường tương thích OpenAI của Google là một ví dụ đã
 đo) thì MKP ước lượng từ độ dài yêu cầu, và dòng chốt ghi rõ là ước lượng.
 
-## 5. Gemini Live
+## 6. Gemini Live
 
 CPA không có đường WebSocket `BidiGenerateContent` của Gemini Live (đã đọc tới
 bản 8.0.58): khách gọi tới nhận 404. MKP phục vụ nó trên cổng trang người dùng,
@@ -473,7 +499,7 @@ của mỗi dòng chốt có số token theo phương thức (`TEXT`, `AUDIO`).
 Trang **API bổ sung**, tab *Gemini Live*, hiện địa chỉ cho khách, các model Live
 khai trong `config.yaml` và các phiên đang mở. Khởi động lại CPA đóng mọi phiên
 với mã 1012; lượt đang dở lúc ấy không thu.
-## 6. Decision (System One)
+## 7. Decision (System One)
 
 Model **quyết định** (Jev của TypeSafe AI, Gemini Decision 1, model quyết định của
 Baseten, Perplexity, Microsoft…) không sinh chữ: khách gửi một trạng thái (`state`)

@@ -66,6 +66,11 @@ type PickRequest struct {
 	// đây thì đường DUY NHẤT vào được phạm vi gói là qua chữ ký HMAC của vé,
 	// và điều đó đúng theo cấu trúc chứ không nhờ một phép kiểm.
 	PackageScope []string `json:"-"`
+
+	// MustPick là lượt combo do chính plugin chạy: phải tự chọn để biết credential nào phục
+	// vụ, vì CPA không báo lại cho plugin ở lượt ấy. Cùng lý do với PackageScope, nó không đọc
+	// được từ JSON.
+	MustPick bool `json:"-"`
 }
 
 // PickResponse là câu trả lời gửi lại máy chủ.
@@ -254,6 +259,11 @@ func HandlePick(db *store.DB, req PickRequest, keyHash string) (PickResponse, *R
 		// xem nhucpa.go.
 		resp, từChối := chọnTrongTậpĐãCắt(key.ID, req.Model, candidates)
 		return resp, từChối, nil
+	}
+	if req.MustPick && !máyChủGhimPhiên() {
+		if resp, từChối := chọnTrongTậpĐãCắt(key.ID, req.Model, candidates); từChối == nil {
+			return resp, nil, nil
+		}
 	}
 	// Key không khai gì để phải chen vào.
 	return notHandled()

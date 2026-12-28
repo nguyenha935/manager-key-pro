@@ -681,9 +681,42 @@ func cpaModels(a *App, c *Ctx) (any, error) {
 				Model: om.Model, OwnedBy: om.Provider, ProviderHint: om.Provider, SeenAt: om.SeenAt,
 			})
 		}
-		sort.Slice(models, func(i, j int) bool { return models[i].Model < models[j].Model })
 	}
-	return map[string]any{"models": models}, nil
+	return map[string]any{"models": a.phânLoạiModel(models)}, nil
+}
+
+// modelView là một model trong danh sách chọn. Kind rỗng là model CPA chạy được, "combo" là combo
+// của MKP hay của model-router, "plugin" là model chỉ có ở trang API bổ sung.
+type modelView struct {
+	catalog.Model
+	Kind string
+}
+
+func (a *App) phânLoạiModel(models []catalog.Model) []modelView {
+	out := make([]modelView, 0, len(models))
+	seen := map[string]bool{}
+	for _, m := range models {
+		row := modelView{Model: m}
+		_, own := a.Combo.Book().Find(m.Model)
+		switch {
+		case own || m.OwnedBy == ownerRouter:
+			row.Kind = "combo"
+		case m.OwnedBy == ownerSelf:
+			// Combo đã xoá mà CPA chưa hỏi lại danh sách.
+			continue
+		case strings.HasPrefix(m.OwnedBy, "mkp-"):
+			row.Kind = "plugin"
+		}
+		seen[strings.ToLower(m.Model)] = true
+		out = append(out, row)
+	}
+	for _, c := range a.Combo.Book().All() {
+		if !seen[strings.ToLower(c.Alias)] {
+			out = append(out, modelView{Model: catalog.Model{Model: c.Alias, OwnedBy: ownerSelf, SeenAt: c.UpdatedAt}, Kind: "combo"})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Model.Model < out[j].Model.Model })
+	return out
 }
 
 func cpaSync(a *App, c *Ctx) (any, error) {

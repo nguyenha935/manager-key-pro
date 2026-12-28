@@ -107,7 +107,7 @@ const gui = duong => goi.filter(g => g.cach === 'POST' && g.duong === duong).map
   await mo('settings');
   const o = ['st-minpw', 'st-lock', 'st-ttl', 'st-authrpm'];
   const khoa = ['min_password_len', 'login_lock_after', 'session_ttl_days', 'public_auth_rpm'];
-  const luu = async () => { await t.chay('saveSettings()'); const b = gui('/settings').pop(); return khoa.map(k => b[k]); };
+  const luu = async () => { await t.chay('saveSettings()'); await nghi(); const b = gui('/settings').pop(); return khoa.map(k => b[k]); };
   la('bốn ô số hiện mặc định máy chủ khai', o.map(id => t.tim(id).value), ['8', '5', '14', '10']);
   la('lưu mà không sửa gửi đúng các số ấy', await luu(), ['8', '5', '14', '10']);
   o.forEach(id => { t.tim(id).value = ''; });

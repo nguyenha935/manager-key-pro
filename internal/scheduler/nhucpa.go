@@ -256,8 +256,18 @@ var (
 	nhớMốcSửa   time.Time
 	nhớCỡ       int64
 	nhớGiáTrị   string
+	nhớGhim     bool
 	nhớĐãBáo    string
 )
+
+// máyChủGhimPhiên nói máy chủ đang bật session-affinity. Tự chọn khi ấy là làm mất chỗ ghim của
+// phiên, nên lượt không bắt buộc cắt tập ứng viên thì để máy chủ chọn.
+func máyChủGhimPhiên() bool {
+	chiếnLượcMáyChủ()
+	nhớMu.Lock()
+	defer nhớMu.Unlock()
+	return nhớGhim
+}
 
 // đọcChiếnLược đọc routing.strategy của tệp cấu hình máy chủ đang dùng.
 func đọcChiếnLược() string { return chiếnLượcTừTệp(hostpath.Path()) }
@@ -265,21 +275,20 @@ func đọcChiếnLược() string { return chiếnLượcTừTệp(hostpath.Pat
 // chiếnLượcTừTệp đọc routing.strategy của một tệp cấu hình. Không có tệp hoặc
 // không đọc được thì dùng xoay lần lượt, mặc định của chính máy chủ.
 func chiếnLượcTừTệp(path string) string {
-	if path == "" {
-		return xoayVòng
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return xoayVòng
-	}
 	nhớMu.Lock()
 	defer nhớMu.Unlock()
+	info, err := os.Stat(path)
+	if path == "" || err != nil {
+		nhớĐườngDẫn, nhớGhim = "", false
+		return xoayVòng
+	}
 	if path == nhớĐườngDẫn && info.ModTime().Equal(nhớMốcSửa) && info.Size() == nhớCỡ {
 		return nhớGiáTrị
 	}
 	var cfg struct {
 		Routing struct {
 			Strategy string `yaml:"strategy"`
+			Affinity bool   `yaml:"session-affinity"`
 		} `yaml:"routing"`
 	}
 	giáTrị := xoayVòng
@@ -290,6 +299,7 @@ func chiếnLượcTừTệp(path string) string {
 		giáTrị = chuẩnHoáChiếnLược(cfg.Routing.Strategy)
 	}
 	nhớĐườngDẫn, nhớMốcSửa, nhớCỡ, nhớGiáTrị = path, info.ModTime(), info.Size(), giáTrị
+	nhớGhim = cfg.Routing.Affinity
 	if giáTrị != nhớĐãBáo {
 		log.Printf("[mkp] chọn credential trong tập đã thu hẹp theo routing.strategy = %s của CPA", giáTrị)
 		nhớĐãBáo = giáTrị

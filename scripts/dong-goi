@@ -72,7 +72,7 @@ def tep_giay_phep(cho):
 
 
 def giay_phep_ben_thu_ba(moi_truong):
-    """Gom giấy phép của Go, của mọi mô-đun thật sự nằm trong thư viện và của Lucide."""
+    """Gom giấy phép của Go, của mọi mô-đun thật sự nằm trong thư viện, của Lucide và của model-router."""
     def go(*tham):
         return subprocess.run(["go", *tham], cwd=GOC, check=True, env=moi_truong,
                               stdout=subprocess.PIPE, encoding="utf-8").stdout
@@ -85,6 +85,8 @@ def giay_phep_ben_thu_ba(moi_truong):
         ("Go", go("env", "GOVERSION").strip()): {t: os.path.join(goroot, t) for t in tep_giay_phep(goroot)},
         ("Lucide", "(biểu tượng của hai trang web)"): {
             "LICENSE": os.path.join(GOC, "internal", "webshared", "LICENSE-lucide.txt")},
+        ("cpa-plugin-model-router", "v0.8.3 (phần định tuyến combo, có sửa)"): {
+            "LICENSE": os.path.join(GOC, "internal", "combo", "LICENSE-model-router.txt")},
     }
     khuon = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{$.ImportPath}}\t{{$.Dir}}{{end}}{{end}}"
     for dong in go("list", "-deps", "-f", khuon, "./cmd/manager-key-pro").splitlines():

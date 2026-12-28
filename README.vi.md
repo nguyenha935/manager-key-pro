@@ -64,6 +64,16 @@ Token vào, đọc cache, ghi cache và token ra có đơn giá riêng. Mở m�
 - **Đặt lãi bằng hệ số:** theo nhà cung cấp, theo tài khoản nguồn, hoặc giảm riêng cho một key.
 - **Lượt gọi lỗi:** chưa trả gì thì không thu. Đứt giữa chừng thì chỉ thu phần đã trả hoặc đã xử lý.
 
+## Một tên gọi, nhiều model dự phòng
+
+Đặt một tên như `tro-ly`, xếp các model theo thứ tự. Model đầu lỗi hay hết lượt thì khách vẫn được trả lời bằng model kế, không phải đổi gì ở phía họ.
+
+- **Chỉ có tên model.** Nguồn nào phục vụ là việc của CPA, như khi gọi thẳng.
+- **Theo thứ tự hoặc chia lượt.** Chia theo tỷ trọng, và combo chứa được combo khác.
+- **Thấy ngay model hỏng.** Tab Combo hiện số lượt được, lượt hỏng, cooldown và lỗi gần nhất của từng model.
+- **Tiền theo model đã trả lời.** Lần thử hỏng không thu.
+- **Nhập từ plugin Model Router** bằng một nút.
+
 ## Bốn loại API mà CPA chưa có
 
 Dùng chung key, gói và ví với các lượt chat.
@@ -139,4 +149,4 @@ Cách chạy thử, dựng và phát hành: [docs/PHAT-TRIEN.md](docs/PHAT-TRIEN
 
 **Nguyen Thanh Ha** ([@nguyenha935](https://github.com/nguyenha935)) xây dựng và duy trì. Thấy MKP có ích thì tặng một sao để người dùng CPA khác tìm được nó. Câu hỏi và góp ý xin gửi ở [Issues](https://github.com/nguyenha935/manager-key-pro/issues).
 
-Phát hành theo giấy phép [MIT](LICENSE).
+Phát hành theo giấy phép [MIT](LICENSE). Phần định tuyến combo chép có sửa từ [cpa-plugin-model-router](https://github.com/markhuangai/cpa-plugin-model-router), giấy phép [MIT](internal/combo/LICENSE-model-router.txt).

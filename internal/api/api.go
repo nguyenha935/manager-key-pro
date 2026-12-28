@@ -27,6 +27,7 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/combo"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
 	"github.com/nguyenha935/manager-key-pro/internal/live"
@@ -86,6 +87,10 @@ type App struct {
 	SystemOne *systemone.Service
 	// Rerank là đường Rerank (/v1/rerank, /v2/rerank). Nil thì tuyến trả 503.
 	Rerank *rerank.Service
+	// Combo là kho combo của MKP. Nil thì các tuyến combo trả 503.
+	Combo *combo.Store
+	// Router đọc combo của plugin model-router, để báo tên trùng. Nil là máy không có nó.
+	Router *combo.Router
 
 	once  sync.Once
 	table map[string]Route
@@ -273,6 +278,7 @@ func Routes(app *App) []Route {
 	out = append(out, liveRoutes(app)...)
 	out = append(out, systemoneRoutes(app)...)
 	out = append(out, rerankRoutes(app)...)
+	out = append(out, comboRoutes(app)...)
 	return out
 }
 

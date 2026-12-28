@@ -83,6 +83,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 		return
 	}
 	f.Closing = true
+	target, _ := f.served()
 	f.mu.Unlock()
 
 	// Đăng ký TRƯỚC khi hỏi bản ghi đã tới chưa. Bản ghi tới đúng giữa hai bước
@@ -90,7 +91,7 @@ func (e *Engine) finalize(f *flow, in finalInput) {
 	// khe nào để lọt.
 	ch := make(chan struct{})
 	e.waiters.Store(f.RequestID, ch)
-	if e.servedAttemptLinked(f.RequestID) {
+	if e.servedAttemptLinked(f.RequestID, target) {
 		e.waiters.Delete(f.RequestID)
 		e.settle(f, in)
 		return
@@ -134,9 +135,14 @@ func (e *Engine) hostArrived(requestID string) {
 	}
 }
 
-// servedAttemptLinked nói request đã có lượt gọi thành công nào ghép về chưa.
+// servedAttemptLinked nói request đã có lượt gọi thành công nào ghép về chưa; target khác rỗng
+// thì phải đúng là lượt của đích ấy.
 // Lỗi đọc coi như chưa: cái giá là chờ thêm, không phải chốt sai.
-func (e *Engine) servedAttemptLinked(requestID string) bool {
+func (e *Engine) servedAttemptLinked(requestID, target string) bool {
+	if target != "" {
+		_, ok := e.servedOf(requestID, target)
+		return ok
+	}
 	var có int
 	if err := e.DB.SQL().QueryRow(`
 		SELECT EXISTS(SELECT 1 FROM attempts WHERE request_id = ? AND failed = 0)`,
@@ -189,17 +195,29 @@ func (e *Engine) settle(f *flow, in finalInput) {
 
 	// Lượt gọi đã phục vụ, nếu nó ghép về CHẮC CHẮN, và model của nó. Đọc
 	// trước khi mở giao dịch, cùng lý do với hệ số giá bên dưới.
-	att, hasAtt := e.servedAttempt(f.RequestID)
+	comboTarget, ownCombo := f.served()
+	var (
+		att    servedLink
+		hasAtt bool
+	)
+	// Combo mà không đích nào trả lời thì không lượt gọi nào được đứng tên nó.
+	if !ownCombo || comboTarget != "" {
+		att, hasAtt = e.servedOf(f.RequestID, comboTarget)
+	}
 	model, price, modelNote := e.realModel(f, att, hasAtt)
 	// Chưa biết credential mà lượt đã phục vụ thì biết: lấy của nó, TRƯỚC mọi
 	// thứ đọc nhà cung cấp bên dưới (quy ước token, hệ số giá, dòng chốt). Đây
 	// là lưới đỡ cho combo khi hook chọn credential không về tới request gốc,
 	// xem lookupByTrace; thiếu nó thì hệ số của nhà cung cấp và credential bị
 	// bỏ qua, và dòng chốt không nói được lượt ấy đi qua đâu.
-	if f.SelectedAuthID == "" && hasAtt && att.In.AuthID != "" {
-		f.SelectedAuthID = att.In.AuthID
-		f.Provider = e.providerOf(att.In.AuthID)
-		f.AuthLabel, f.AuthBaseURL = e.authFacts(att.In.AuthID)
+	servedAuth := att.In.AuthID
+	if servedAuth == "" && comboTarget != "" {
+		servedAuth = e.comboAuth(f.RequestID, comboTarget)
+	}
+	if f.SelectedAuthID == "" && servedAuth != "" {
+		f.SelectedAuthID = servedAuth
+		f.Provider = e.providerOf(servedAuth)
+		f.AuthLabel, f.AuthBaseURL = e.authFacts(servedAuth)
 	}
 
 	ratio := tokens.RatioFor(f.SourceFormat, model)
@@ -373,9 +391,15 @@ func (e *Engine) settle(f *flow, in finalInput) {
 			HTTPStatus: in.HTTPStatus, By: in.By, At: at,
 			AuthID: f.SelectedAuthID, AuthLabel: f.AuthLabel,
 			AuthBaseURL: f.AuthBaseURL, AuthProvider: f.Provider,
+			AuthFinal:  ownCombo,
 			FirstChunk: f.FirstChunkAt, ModelResolved: realName,
 		}); errStamp != nil {
 			return errStamp
+		}
+		if ownCombo {
+			if errCombo := writeCombo(tx, f.RequestID, comboTarget); errCombo != nil {
+				return errCombo
+			}
 		}
 
 		if serverCount > 0 {

@@ -91,6 +91,11 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	if in.APIKey == "" {
 		return noChange, nil
 	}
+	// Combo của chính plugin mà mọi đích đang cooldown: CPA báo một "lượt gọi" mang tên plugin
+	// này, trong khi không nhà cung cấp nào được gọi.
+	if in.Provider == selfProvider && in.AuthID == "" {
+		return noChange, nil
+	}
 	// KEY KHÔNG PHẢI CỦA MKP THÌ KHÔNG LƯU NGUYÊN VĂN.
 	//
 	// Máy chủ gửi bản ghi cho MỌI lượt gọi, kể cả lượt xác thực bằng key gốc
@@ -142,7 +147,7 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 		e.writeLink(attemptID, in, kq, kq.RequestID != "" && e.đãChốt(kq.RequestID))
 		e.writeTrace(attemptID, in)
 	}
-	if kq.RequestID != "" && !in.Failed {
+	if kq.RequestID != "" && !in.Failed && !e.discarded(kq.RequestID, in) {
 		// Request có thể đang chờ chính bản ghi này để chốt. Báo SAU khi hàng
 		// lượt gọi đã ghi, để phép chốt đọc lại là thấy.
 		e.hostArrived(kq.RequestID)
@@ -699,6 +704,11 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 	shape, realOutput := result.Shape, result.RealOutput
 
 	if !in.Failed {
+		// Đích combo đã bị bỏ: khách không nhận gì từ nó, nên nó không trả tiền và cũng không có
+		// gì để so với dòng chốt.
+		if e.discarded(requestID, in) {
+			return nil
+		}
 		// Lượt thành công mà request đã HOÀN NGUYÊN: nhà cung cấp đã xử lý nó
 		// nhưng không chữ nào tới người dùng. Xem settleConsumed.
 		if e.servedKind(requestID) == money.KindReleased && declaredInput(in) > 0 {
@@ -716,6 +726,12 @@ func (e *Engine) reconcileAttempt(in UsagePayload, requestID, attemptKey string,
 	// Hỏng NHƯNG đã trả chữ. Nếu đây là một lượt KHÁC lượt đã phục vụ thì
 	// người dùng đã nhận chữ từ nó và nhà cung cấp đã tính tiền, nên hệ này
 	// cũng phải tính. Cùng credential thì nó chính là lượt đã chốt rồi.
+	//
+	// Combo do chính plugin chạy thì không có lượt thứ hai nào như vậy: nó chỉ đổi đích khi
+	// khách chưa nhận byte nào.
+	if _, own := e.servedCombo(requestID); own {
+		return e.noteDivergence(in, requestID, attemptKey, shape)
+	}
 	var selected string
 	if err := e.DB.SQL().QueryRow(
 		`SELECT selected_auth_id FROM requests WHERE request_id = ?`, requestID).
@@ -842,21 +858,25 @@ func (e *Engine) consumeLinked(requestID, by string) {
 	ids, err := e.attemptIDs(`
 		SELECT id FROM attempts
 		 WHERE request_id = ? AND failed = 0 AND `+attemptHasInput+`
-		 ORDER BY id LIMIT 1`, requestID)
-	if err != nil || len(ids) == 0 {
+		 ORDER BY id`, requestID)
+	if err != nil {
+		logf("tìm lượt gọi đã xử lý của %s: %v", requestID, err)
+		return
+	}
+	for _, id := range ids {
+		in, _, err := e.loadAttempt(id)
 		if err != nil {
-			logf("tìm lượt gọi đã xử lý của %s: %v", requestID, err)
+			logf("đọc lượt gọi %d của %s: %v", id, requestID, err)
+			return
+		}
+		if e.discarded(requestID, in) {
+			continue
+		}
+		result, ratio := e.reconcileUpstream(in, requestID)
+		if err := e.settleConsumed(in, requestID, result, ratio, by); err != nil {
+			logf("chốt chiều vào đã xử lý của %s: %v", requestID, err)
 		}
 		return
-	}
-	in, _, err := e.loadAttempt(ids[0])
-	if err != nil {
-		logf("đọc lượt gọi %d của %s: %v", ids[0], requestID, err)
-		return
-	}
-	result, ratio := e.reconcileUpstream(in, requestID)
-	if err := e.settleConsumed(in, requestID, result, ratio, by); err != nil {
-		logf("chốt chiều vào đã xử lý của %s: %v", requestID, err)
 	}
 }
 

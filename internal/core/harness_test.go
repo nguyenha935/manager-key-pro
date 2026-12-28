@@ -108,12 +108,16 @@ func newHarness(t *testing.T) *harness {
 	canhTreo(t, hạnTreo)
 
 	app := &App{DB: db, Secret: []byte("0123456789abcdef0123456789abcdef")}
+	if err := app.mởCombo(func() string { return "" }); err != nil {
+		t.Fatalf("mở combo: %v", err)
+	}
 	app.Engine = &request.Engine{
 		DB:       db,
 		Ledger:   money.Ledger{Quota: quotaAdapter{db: db}, Wallet: walletAdapter{}},
 		Gate:     gateAdapter{db: db, served: func(string) (bool, bool) { return true, true }},
 		Served:   alwaysServed{},
 		Settings: settingsAdapter{db: db},
+		Combos:   comboNguồn{kho: app.Combo, router: app.comboRouter},
 	}
 	app.booted = true
 	app.nay = đờiMới()

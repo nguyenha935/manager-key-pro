@@ -26,6 +26,8 @@ function dungTrang({ fetch, kho = {}, khoPhien = {} }) {
   const ghi = [];         // mọi chuỗi HTML trang đã ghi, theo thứ tự
   const goc = new Set();  // phần tử đang gắn vào trang
   const theoId = new Map();
+  /* Vẽ lại một khối thì chỉ các phần tử nằm TRONG khối ấy mất, phần còn lại giữ nguyên. */
+  const boCon = khoi => { for (const [id, e] of theoId) for (let c = e.cha; c; c = c.cha) if (c === khoi) { theoId.delete(id); goc.delete(e); break; } };
   class El {
     constructor() {
       this.style = {}; this.dataset = {}; this.className = ''; this.children = []; this._h = ''; this.value = ''; this.checked = false; this.options = [];
@@ -33,12 +35,12 @@ function dungTrang({ fetch, kho = {}, khoPhien = {} }) {
       this.classList = { toggle() {}, add() {}, remove() {}, contains: () => false };
       this.firstChild = null; this.lastChild = this; this.parentElement = { querySelector: () => null, appendChild() {} };
     }
-    set innerHTML(h) { this._h = String(h); this.firstChild = h ? {} : null; ghi.push(this._h); theoId.clear(); }
+    set innerHTML(h) { this._h = String(h); this.firstChild = h ? {} : null; ghi.push(this._h); boCon(this); }
     get innerHTML() { return this._h; }
     set outerHTML(h) { ghi.push(String(h)); }
-    appendChild(c) { goc.add(c); theoId.clear(); this.children.push(c); return c; }
+    appendChild(c) { goc.add(c); if (/\sid="/.test(c._h || '')) theoId.clear(); this.children.push(c); return c; }
     insertAdjacentHTML(_, h) { ghi.push(String(h)); }
-    remove() { goc.delete(this); theoId.clear(); }
+    remove() { goc.delete(this); boCon(this); }
     addEventListener() {} setAttribute() {} removeAttribute() {} focus() {} select() {} scrollIntoView() {} click() {}
     closest() { return null; } querySelector() { return null; } querySelectorAll() { return []; }
     getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0 }; }
@@ -52,6 +54,7 @@ function dungTrang({ fetch, kho = {}, khoPhien = {} }) {
       const m = new RegExp('<(\\w+)([^>]*\\sid="' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"[^>]*)>').exec(e._h);
       if (!m) continue;
       const el = new El(), tt = thuocTinh(m[2]);
+      el.cha = e;
       el.value = tt.value || ''; el.checked = 'checked' in tt; el.type = tt.type || ''; el.id = id;
       const sau = e._h.slice(m.index + m[0].length);
       if (m[1] === 'select') {

@@ -30,6 +30,7 @@ const CA = [
   [{ origin: 'alias:gpt-x', admin_set: true }, 'alias', 'tên gọi khác → gpt-x|Giá admin không dùng, tên gọi khác khai sau'],
   [{ origin: 'unpriced', admin_set: true }, 'unpriced', 'miễn phí, chưa có giá|Giá admin đang thiếu ô'],
   [{ origin: 'base:provider:api.x', admin_set: false }, 'base', 'bên thứ ba · api.x'],
+  [{ origin: 'combo', admin_set: false }, 'combo', 'combo, tính theo model đã phục vụ'],
 ];
 const loi = [];
 const so = (ten, co, muon) => { if (co !== muon) loi.push(`${ten}: ${JSON.stringify(co)}, muốn ${JSON.stringify(muon)}`); };
