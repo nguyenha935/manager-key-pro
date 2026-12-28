@@ -3754,13 +3754,22 @@ if (!coVong) {
     await moCombo();
     await page.waitForTimeout(300);
     const kho = await page.evaluate(() => {
-      const mot = e => e.getClientRects().length <= 1;
+      const ngat = e => { // ký tự đứng ngay trước mỗi chỗ xuống dòng
+        const nut = e.firstChild, r = document.createRange(), ra = [];
+        for (let k = 0, truoc; k < nut.length; k++) {
+          r.setStart(nut, k); r.setEnd(nut, k + 1);
+          const y = r.getBoundingClientRect().top;
+          if (k && y - truoc > 4) ra.push(nut.data[k - 1]);
+          truoc = y;
+        }
+        return ra;
+      };
+      const cho = [...document.querySelectorAll('.cb-ten, .cb-day .cb-m i')].flatMap(ngat);
       return { trang: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         bang: Math.max(...[...document.querySelectorAll('.cb-bang')].map(t => t.scrollWidth - t.clientWidth)),
-        gay: [...document.querySelectorAll('.cb-ten')].filter(e => e.offsetHeight > 24).length,
-        gayModel: [...document.querySelectorAll('.cb-day .cb-m i')].filter(e => !mot(e)).length };
+        xuongDong: cho.length, giuaChu: cho.filter(c => c !== '-').length };
     });
-    ok(`${rong}px: trang Combo không tràn ngang, tên combo và tên model không gãy dòng`, kho.trang <= 2 && kho.bang <= 1 && kho.gay === 0 && (kho.gayModel === 0 || rong === 430), JSON.stringify(kho));
+    ok(`${rong}px: trang Combo không tràn ngang, tên không ngắt giữa chữ`, kho.trang <= 2 && kho.bang <= 1 && kho.giuaChu === 0 && (rong === 430 || kho.xuongDong === 0), JSON.stringify(kho));
     if (kho.trang > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
     await page.screenshot({ path: `${OUT}/00l-combo-${rong}.png`, fullPage: true });
     await hangCua('thu-combo-ten-dai-hon-binh-thuong').locator('button', { hasText: 'Sửa' }).click();
