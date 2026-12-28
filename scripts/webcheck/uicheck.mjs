@@ -3716,7 +3716,12 @@ if (!coVong) {
     await page.fill('#cb-ten', ten);
     for (const m of ds) { await page.fill('#cb-tim', m); await page.press('#cb-tim', 'Enter'); }
   };
-  const luu = async () => { await nut('Lưu').click(); await page.waitForFunction(() => !document.querySelector('.overlay')); };
+  /* Danh sách để thêm phải có dòng thật: rỗng thì không thấy được nó làm nút Lưu nhảy chỗ. */
+  const luu = async () => {
+    await page.focus('#cb-tim');
+    ok('hộp combo: danh sách để thêm đang mở lúc bấm Lưu', await page.locator('#cb-them button').first().isVisible());
+    await nut('Lưu').click(); await page.waitForFunction(() => !document.querySelector('.overlay'));
+  };
   await page.setViewportSize({ width: 1600, height: 1100 });
   await moCombo();
   await tao('thu-combo-a', ['thu-model-a', 'thu-model-b', 'thu-model-c']);
