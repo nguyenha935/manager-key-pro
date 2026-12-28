@@ -428,7 +428,7 @@
       + trongNgoac.join(' ') + ')</small>';
   }
 
-  // MODEL_COLORS là bảng màu của vòng tỷ trọng, lấy y hệt Model Router: bảy
+  // MODEL_COLORS là bảng màu của vòng tỷ trọng: bảy
   // hàng đầu mỗi hàng một màu, các hàng còn lại gộp thành "Khác" mang màu thứ
   // tám. Vòng, chú giải và bảng xếp hạng đều tô bằng shareColor nên cùng một
   // hàng cùng một màu ở cả ba chỗ, trên CẢ HAI trang.
@@ -453,9 +453,8 @@
 
   // ===== Vòng tỷ trọng =====
   //
-  // Học từ vòng "Provider model share" của Model Router. Bản ấy vẽ bằng canvas;
-  // ở đây là SVG vì hai trang dựng HTML bằng chuỗi rồi gán innerHTML, và SVG để
-  // CSS lo chuyển động. Số đo lấy nguyên từ bản gốc: khe mỗi đầu cung là
+  // Vẽ bằng SVG vì hai trang dựng HTML bằng chuỗi rồi gán innerHTML, và SVG để
+  // CSS lo chuyển động. Số đo: khe mỗi đầu cung là
   // min(0,07, 2π/n × 0,24) nhưng không quá 30% cung; vòng nền dày hơn vòng màu
   // 4; cung được trỏ dày thêm 8, nhô ra 5 theo hướng giữa cung và phát sáng
   // đúng màu của nó; các cung khác mờ còn 0,2. Độ dày và hiệu ứng ở shared.css.

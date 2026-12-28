@@ -686,7 +686,7 @@ func cpaModels(a *App, c *Ctx) (any, error) {
 }
 
 // modelView là một model trong danh sách chọn. Kind rỗng là model CPA chạy được, "combo" là combo
-// của MKP hay của model-router, "plugin" là model chỉ có ở trang API bổ sung.
+// của MKP hay của plugin khác, "plugin" là model chỉ có ở trang API bổ sung.
 type modelView struct {
 	catalog.Model
 	Kind string

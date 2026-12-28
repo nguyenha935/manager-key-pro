@@ -70,9 +70,8 @@
 
 - **只写模型名称。** 由哪个来源提供服务由 CPA 决定，与直接调用该模型时相同。
 - **按顺序或分配调用。** 可按权重分配，组合里还可以包含另一个组合。
-- **出错的模型一目了然。** 组合标签页显示每个模型的成功次数、失败次数、冷却时间和最近一次错误。
+- **出错的模型一目了然。** 组合页面显示每个模型的成功次数、失败次数、冷却时间和最近一次错误。
 - **按实际回答的模型计费。** 失败的尝试不收费。
-- **一键导入** Model Router 插件中的组合。
 
 ## CPA 没有的四类 API
 
@@ -149,4 +148,4 @@ MKP 使用 CPA 的插件接口，不修改 CPA。
 
 由 **Nguyen Thanh Ha**（[@nguyenha935](https://github.com/nguyenha935)）开发和维护。如果 MKP 对你有帮助，欢迎点一颗星，让更多 CPA 用户找到它。问题和建议请提交到 [Issues](https://github.com/nguyenha935/manager-key-pro/issues)。
 
-基于 [MIT](LICENSE) 许可证发布。组合的路由部分改编自 [cpa-plugin-model-router](https://github.com/markhuangai/cpa-plugin-model-router)，同样采用 [MIT](internal/combo/LICENSE-model-router.txt) 许可证。
+基于 [MIT](LICENSE) 许可证发布。

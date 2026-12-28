@@ -89,7 +89,7 @@ type App struct {
 	Rerank *rerank.Service
 	// Combo là kho combo của MKP. Nil thì các tuyến combo trả 503.
 	Combo *combo.Store
-	// Router đọc combo của plugin model-router, để báo tên trùng. Nil là máy không có nó.
+	// Router đọc combo của plugin định tuyến chạy cạnh MKP. Nil là máy không có nó.
 	Router *combo.Router
 
 	once  sync.Once

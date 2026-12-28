@@ -126,7 +126,7 @@ Hai trang có tiếng Việt, tiếng Anh, tiếng Trung giản thể và phồn
 ### config.yaml của CPA
 
 MKP đọc tệp này để lấy danh mục credential, bảng giá theo nhà cung cấp, combo
-của plugin Model Router và cổng API của CPA. MKP không bao giờ ghi vào nó. Nó tìm
+của plugin định tuyến nếu máy có, và cổng API của CPA. MKP không bao giờ ghi vào nó. Nó tìm
 theo thứ tự:
 
 1. Đường dẫn nhập tay ở **Hệ thống · Đường dẫn** (có hiệu lực ngay, không cần
@@ -356,7 +356,7 @@ Bản mới không nâng bậc thì bỏ bước 2. Chạy ổn rồi thì xoá 
 Combo là một tên gọi trỏ tới nhiều model. Khách gọi tên ấy như gọi một model; model đầu lỗi hay hết lượt thì MKP chuyển
 sang model kế, và cho model vừa lỗi cooldown.
 
-Mở **Bảng giá · Combo**, bấm **Tạo combo**, đặt tên rồi xếp các model theo thứ tự muốn dùng. Combo gọi được ngay sau khi lưu.
+Mở **Combo**, bấm **Tạo combo**, đặt tên rồi xếp các model theo thứ tự muốn dùng. Combo gọi được ngay sau khi lưu.
 
 - **Chuyển sang model kế** khi model trước trả 401, 402, 403, 404, 408, 429, mọi mã từ 500, mất kết nối, hoặc không còn
   nguồn nào. Yêu cầu sai (400, 409, 413, 422) thì trả lỗi ngay, vì model nào cũng sẽ trả như vậy.
@@ -366,15 +366,6 @@ Mở **Bảng giá · Combo**, bấm **Tạo combo**, đặt tên rồi xếp c�
 - **Danh sách model cho phép** của key và gói xét tên combo. Cho phép `combo-a` là đủ, không cần thêm từng model bên trong.
 - **Giới hạn nhà cung cấp và credential** của key, của gói vẫn áp cho từng model bên trong.
 - Trong danh sách model của Codex, Claude Code và Gemini, combo mới hiện sau lần CPA nạp lại cấu hình kế tiếp.
-
-### Chuyển từ plugin Model Router
-
-1. Ở tab Combo, bấm **Nhập từ Model Router**, xem trước rồi chọn combo cần nhập. Chúng được tạo ở trạng thái tắt, nên
-   Model Router vẫn đang phục vụ.
-2. Bật từng combo. MKP nhận tên ấy ngay; tắt đi thì Model Router nhận lại ngay.
-3. Đủ rồi thì tắt plugin Model Router trong CPA vào lúc không có lượt gọi nào: CPA cắt những lượt nó đang chạy dở.
-
-Muốn lùi về bản MKP không có combo thì bật lại Model Router trước, rồi mới lùi.
 
 ## 5. Embeddings
 

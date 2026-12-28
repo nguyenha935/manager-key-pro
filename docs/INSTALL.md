@@ -132,7 +132,7 @@ Both pages are available in English, Vietnamese, Simplified and Traditional Chin
 ### CPA's config.yaml
 
 MKP reads this file to get the credential catalog, the prices per provider, the
-combos of the Model Router plugin and CPA's API port. MKP never writes to it. It
+combos of a routing plugin if there is one, and CPA's API port. MKP never writes to it. It
 looks for the file in this order:
 
 1. The path entered by hand in **System · Paths** (takes effect at once, no
@@ -367,7 +367,7 @@ the `truoc-v…` file.
 A combo is one name that points to several models. Customers call that name like any model. When the first model fails or
 runs out of quota, MKP moves on to the next one and puts the failed model on cooldown.
 
-Open **Pricing · Combo**, click **Create combo**, give it a name and put the models in the order you want. It can be called as soon
+Open **Combos**, click **Create combo**, give it a name and put the models in the order you want. It can be called as soon
 as it is saved.
 
 - **MKP moves to the next model** when a model answers 401, 402, 403, 404, 408, 429 or any status from 500, when the
@@ -380,17 +380,6 @@ as it is saved.
   need to be listed.
 - **Provider and credential limits** of the key and the plan still apply to each model inside.
 - In the model lists of Codex, Claude Code and Gemini, a new combo shows up after the next time CPA reloads its config.
-
-### Moving from the Model Router plugin
-
-1. On the Combo tab, click **Import from Model Router**, look at the preview and choose the combos. They are created
-   switched off, so Model Router keeps serving them.
-2. Switch the combos on one by one. MKP takes over a name at once, and Model Router takes it back at once when you switch
-   it off.
-3. When all of them work, disable the Model Router plugin in CPA at a moment with no traffic: CPA cuts the requests it is
-   still running.
-
-To go back to an MKP version without combos, enable Model Router again first.
 
 ## 5. Embeddings
 

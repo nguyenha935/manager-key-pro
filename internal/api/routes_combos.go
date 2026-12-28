@@ -10,7 +10,6 @@ import (
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/combo"
-	"github.com/nguyenha935/manager-key-pro/internal/hostpath"
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
@@ -22,15 +21,13 @@ func comboRoutes(app *App) []Route {
 		{"POST", "/combos/enabled", bind(app, combosEnabled), "combo.enabled"},
 		{"GET", "/combos/usage", bind(app, combosUsage), ""},
 		{"POST", "/combos/delete", bind(app, combosDelete), "combo.delete"},
-		{"GET", "/combos/import", bind(app, combosImportPreview), ""},
-		{"POST", "/combos/import", bind(app, combosImport), "combo.import"},
 	}
 }
 
 // comboDays là số ngày số lượt trên trang Combo cộng lại, kể cả hôm nay.
 const comboDays = 7
 
-// Hai chủ của tên combo trong danh sách model của CPA: MKP và plugin model-router.
+// Hai chủ của tên combo trong danh sách model của CPA: MKP và plugin định tuyến chạy cạnh nó.
 const (
 	ownerSelf   = "manager-key-pro"
 	ownerRouter = "model-router"
@@ -45,8 +42,6 @@ type comboTargetView struct {
 type comboView struct {
 	combo.View
 	Targets []comboTargetView `json:"targets"`
-	// Shadowed nói plugin model-router đang khai cùng tên.
-	Shadowed bool `json:"shadowed"`
 }
 
 func (a *App) combos() (*combo.Store, error) {
@@ -75,7 +70,7 @@ func combosList(a *App, _ *Ctx) (any, error) {
 	}
 	out := make([]comboView, 0, len(views))
 	for _, v := range views {
-		row := comboView{View: v, Shadowed: len(a.Router.Targets(v.Alias)) > 0, Targets: []comboTargetView{}}
+		row := comboView{View: v, Targets: []comboTargetView{}}
 		for _, t := range v.Targets {
 			missing := t.Kind == combo.KindModel && len(served) > 0 && !served[strings.ToLower(combo.BaseName(t.Model))]
 			row.Targets = append(row.Targets, comboTargetView{TargetView: t, Missing: missing})
@@ -107,7 +102,7 @@ func combosSave(a *App, c *Ctx) (any, error) {
 }
 
 // canhTênCombo chặn hai cách làm một tên trỏ sang chỗ khác mà không ai thấy: combo mới trùng tên
-// một model thật, và một dòng model là tên combo của model-router.
+// một model thật, và một dòng model là tên combo của plugin khác.
 func (a *App) canhTênCombo(in combo.Combo) error {
 	if in.ID == "" {
 		if err := a.canhTênModelThật(in.Alias); err != nil {
@@ -116,7 +111,7 @@ func (a *App) canhTênCombo(in combo.Combo) error {
 	}
 	for _, t := range in.Targets {
 		if _, ok := a.Combo.Book().Find(t.Model); !ok && len(a.Router.Targets(t.Model)) > 0 {
-			return fmt.Errorf("%w: %s là combo của model-router; nhập nó vào MKP trước rồi hãy lồng",
+			return fmt.Errorf("%w: %s là combo của plugin khác, không lồng vào combo của MKP được",
 				errBadRequest, t.Model)
 		}
 	}
@@ -151,7 +146,7 @@ func bậtTắt(on bool) string {
 }
 
 func lỗiLưuCombo(err error) error {
-	if errors.Is(err, combo.ErrInvalid) || errors.Is(err, combo.ErrNoRouter) {
+	if errors.Is(err, combo.ErrInvalid) {
 		return fmt.Errorf("%w: %w", errBadRequest, err)
 	}
 	return err
@@ -277,40 +272,5 @@ func combosDelete(a *App, c *Ctx) (any, error) {
 		return nil, lỗiLưuCombo(err)
 	}
 	c.auditDetail = gone.Alias + ": " + đíchSổ(*gone)
-	return combosList(a, c)
-}
-
-func combosImportPreview(a *App, _ *Ctx) (any, error) {
-	kho, err := a.combos()
-	if err != nil {
-		return nil, err
-	}
-	out, err := kho.Preview(hostpath.Path())
-	return out, lỗiLưuCombo(err)
-}
-
-func combosImport(a *App, c *Ctx) (any, error) {
-	kho, err := a.combos()
-	if err != nil {
-		return nil, err
-	}
-	var in struct {
-		Aliases []string `json:"aliases"`
-	}
-	if err := c.Bind(&in); err != nil {
-		return nil, err
-	}
-	if len(in.Aliases) == 0 {
-		return nil, fmt.Errorf("%w: chưa chọn combo nào để nhập", errBadRequest)
-	}
-	made, err := kho.Import(hostpath.Path(), in.Aliases)
-	if err != nil {
-		return nil, lỗiLưuCombo(err)
-	}
-	tên := make([]string, 0, len(made))
-	for _, m := range made {
-		tên = append(tên, m.Alias)
-	}
-	c.auditDetail = strings.Join(tên, ", ")
 	return combosList(a, c)
 }

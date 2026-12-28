@@ -70,9 +70,8 @@ Pick a name such as `assistant` and put the models in order. When the first one 
 
 - **Model names only.** Which source serves the call is up to CPA, the same as calling the model directly.
 - **In order or shared out.** Split calls by weight, and put one combo inside another.
-- **Broken models stand out.** The Combo tab shows each model's successes, failures, cooldown and last error.
+- **Broken models stand out.** The Combos page shows each model's successes, failures, cooldown and last error.
 - **Billed by the model that answered.** Failed attempts cost nothing.
-- **Import from the Model Router plugin** with one button.
 
 ## Four APIs CPA does not have
 
@@ -154,4 +153,4 @@ The screenshots show the real plugin with made-up customers and numbers.
 
 Built and maintained by **Nguyen Thanh Ha** ([@nguyenha935](https://github.com/nguyenha935)). If MKP is useful to you, a star helps other CPA users find it. Questions and ideas are welcome in [Issues](https://github.com/nguyenha935/manager-key-pro/issues).
 
-Released under the [MIT](LICENSE) license. The combo routing is adapted from [cpa-plugin-model-router](https://github.com/markhuangai/cpa-plugin-model-router), also [MIT](internal/combo/LICENSE-model-router.txt).
+Released under the [MIT](LICENSE) license.

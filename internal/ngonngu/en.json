@@ -63,7 +63,7 @@
   "%w (hoàn tác: %v)": "%w (rollback: %v)",
   "%w (và đóng kết nối: %v)": "%w (and closing the connection: %v)",
   "%w: %s cho loại API này phải dùng gốc dạng %s": "%w: for this API type, %s must use a base URL of the form %s",
-  "%w: %s là combo của model-router; nhập nó vào MKP trước rồi hãy lồng": "%w: %s is a model-router combo; import it into MKP before nesting it",
+  "%w: %s là combo của plugin khác, không lồng vào combo của MKP được": "%w: %s is a combo of another plugin and cannot be nested in an MKP combo",
   "%w: %s là tên một model ở trang API bổ sung": "%w: %s is the name of a model on the Extra APIs page",
   "%w: %s phải là địa chỉ http(s) hợp lệ": "%w: %s must be a valid http(s) URL",
   "%w: %s đã gỡ khỏi CPA": "%w: %s has been removed from CPA",
@@ -73,7 +73,6 @@
   "%w: cap_dimension %q không hợp lệ": "%w: invalid cap_dimension %q",
   "%w: cap_kind %q không hợp lệ": "%w: invalid cap_kind %q",
   "%w: chuỗi băm mật khẩu không đúng định dạng": "%w: malformed password hash",
-  "%w: chưa chọn combo nào để nhập": "%w: no combo was selected for import",
   "%w: chưa chọn đối tượng của hệ số": "%w: no target selected for the multiplier",
   "%w: chưa có ảnh nào được tải lên": "%w: no image has been uploaded",
   "%w: chưa gắn đường quét danh mục": "%w: the catalog scan is not connected",
@@ -425,7 +424,6 @@
   "Chuỗi key mới": "New key string",
   "Chép tệp lên máy chủ, dừng CPA, thay tệp dữ liệu ghi ở tab Đường dẫn, xoá hai tệp -wal và -shm cạnh nó, rồi khởi động lại.": "Copy the file to the server, stop CPA, replace the data file shown on the Paths tab, delete the -wal and -shm files next to it, then start CPA again.",
   "Chưa chọn": "Not chosen",
-  "Chưa chọn combo nào": "No combo selected",
   "Chưa chọn credential": "No credential chosen",
   "Chưa chọn credential nào": "No credential selected",
   "Chưa chọn đối tượng": "No target selected",
@@ -433,6 +431,7 @@
   "Chưa có bản ghi": "No record",
   "Chưa có bậc nào. Bấm Thêm bậc.": "No levels yet. Click Add level.",
   "Chưa có chuỗi nào để sao chép": "Nothing to copy yet",
+  "Chưa có combo nào": "No combos yet",
   "Chưa có credential nào phục vụ trong khoảng này": "No credential served a request in this range",
   "Chưa có dữ liệu": "No data yet",
   "Chưa có dữ liệu trong khoảng này": "No data in this range",
@@ -554,7 +553,6 @@
   "Cloudflare không liệt kê model nào cho loại API này": "Cloudflare lists no model for this API type",
   "Cloudflare không trả danh sách model": "Cloudflare returned no model list",
   "Combo cần ít nhất một model": "A combo needs at least one model",
-  "Combo nhập vào ở trạng thái TẮT. MKP không ghi vào config.yaml của CPA.": "Imported combos start switched OFF. MKP does not write to the CPA config.yaml.",
   "Content-Encoding %q không được nhận, dùng gzip hoặc zstd": "Content-Encoding %q is not accepted, use gzip or zstd",
   "Cooldown (giây)": "Cooldown (seconds)",
   "Cooldown còn": "Cooldown:",
@@ -1196,8 +1194,6 @@
   "Nhập tên gọi": "Enter a name",
   "Nhập tên miền công khai": "Enter a public domain",
   "Nhập tên model": "Enter a model name",
-  "Nhập từ Model Router": "Import from Model Router",
-  "Nhập vào MKP trước": "Import into MKP first",
   "Nạp": "Top up",
   "Nạp thêm": "Top up",
   "Nạp tiền": "Top-up",
@@ -1653,7 +1649,6 @@
   "bỏ danh tính Telegram %d: %w": "remove Telegram identity %d: %w",
   "bỏ giao thức cũ của nguồn %s: %w": "remove old protocols of source %s: %w",
   "bỏ gói ": "removed plan ",
-  "bỏ phần khoá nguồn ": "dropped the source pin ",
   "bỏ trần trên nguồn": "remove source cap",
   "bỏ trần trên nguồn: %w": "remove source cap: %w",
   "bỏ tên gọi khác của %s: %w": "remove alias of %s: %w",
@@ -1681,7 +1676,6 @@
   "chưa ai gọi": "never called",
   "chưa biết vị trí config.yaml của CPA": "the location of CPA's config.yaml is not known yet",
   "chưa bày": "not listed",
-  "chưa chọn combo nào để nhập": "no combo was selected for import",
   "chưa có bản ghi của máy chủ nên chưa biết đích nào đã phục vụ combo; tính theo đích dùng để giữ chỗ": "no server record yet, so the target that served the combo is unknown; charged by the target used for the hold",
   "chưa có cách dò hạn mức cho nhà cung cấp %q, hãy đặt trần tay": "no way to check quota for provider %q yet, set a fixed cap",
   "chưa có dòng": "no limits",
@@ -1752,7 +1746,6 @@
   "chứ không cắt lưu lượng. Nút này không bao giờ là nguyên nhân của một lần từ chối.": "so that traffic is not cut. This switch is never the reason a request is refused.",
   "cloudflared đang khởi động, bấm tải lại sau vài giây": "cloudflared is starting, reload in a few seconds",
   "cloudflared đã dừng": "cloudflared has stopped",
-  "combo %s cần combo %s, hãy chọn nhập cả hai": "combo %s needs combo %s; select both to import",
   "combo %s đang dùng %s như một model": "combo %s is using %s as a model",
   "combo %s đang nằm trong %s; gỡ nó khỏi đó trước": "combo %s is part of %s; remove it there first",
   "combo %s đã chứa combo này, lồng vào sẽ thành vòng": "combo %s already contains this combo, so nesting it would create a loop",
@@ -1767,7 +1760,6 @@
   "con số thì không bỏ qua, bể đã": "a number, when its bucket is",
   "config.yaml của CPA không còn credential ": "CPA's config.yaml no longer has credential ",
   "config.yaml của CPA không có credential %s": "CPA's config.yaml has no credential %s",
-  "config.yaml của CPA không có plugin model-router, nên không có gì để nhập.": "The CPA config.yaml has no model-router plugin, so there is nothing to import.",
   "config.yaml của CPA: %s (nguồn %s, cổng %d); tệp dữ liệu: %s (nguồn %s)": "CPA's config.yaml: %s (source %s, port %d); data file: %s (source %s)",
   "config.yaml không có credential %s để mượn khoá": "config.yaml has no credential %s to borrow a key from",
   "content phải là mảng phần không rỗng": "content must be a non-empty array of parts",
@@ -1782,7 +1774,6 @@
   "credential được chọn": "credentials selected",
   "credential được gán": "pinned credentials",
   "credential để bật lại": "credentials for later",
-  "các combo của model-router lồng nhau thành vòng": "the model-router combos are nested in a loop",
   "các credential key này được phép dùng đều đang không dùng được, thử lại sau": "the credentials this key is allowed to use are all unavailable, try again later",
   "cách chọn": "selection",
   "cách chọn credential": "credential selection",
@@ -2106,7 +2097,6 @@
   "gọi hạn mức kimi: %w": "fetch kimi quota: %w",
   "gọi hạn mức kiro: %w": "fetch kiro quota: %w",
   "gọi thử lại model của nguồn %s: %w": "retest models of source %s: %w",
-  "gộp các dòng trùng của ": "merged the duplicate rows of ",
   "gộp sổ hạn mức: %w": "merge quota ledger: %w",
   "gỡ credential riêng %s: %w": "remove own credential %s: %w",
   "gỡ gói": "remove plan",
@@ -2308,7 +2298,6 @@
   "không đọc được config.yaml của CPA, phục vụ khách bằng bản đọc được gần nhất: %v": "cannot read CPA's config.yaml, serving customers from the last copy that could be read: %v",
   "không đọc được config.yaml của CPA: ": "cannot read CPA's config.yaml: ",
   "không đọc được câu trả lời của nhà cung cấp: ": "cannot read the provider's answer: ",
-  "không đọc được cấu hình model-router trong config.yaml của CPA": "could not read the model-router configuration in the CPA config.yaml",
   "không đọc được danh sách model embedding": "cannot read the embedding model list",
   "không đọc được danh sách model rerank": "cannot read the rerank model list",
   "không đọc được danh sách nguồn Gemini Live": "cannot read the Gemini Live source list",
@@ -2405,12 +2394,6 @@
   "model đặt riêng": "set for this model",
   "model đọc từ /v1/models của host": "models read from the host’s /v1/models",
   "model, khuôn TypeSafe": "models, TypeSafe format",
-  "model-router chưa khai combo nào.": "model-router has no combos.",
-  "model-router có danh sách mã lỗi riêng; MKP dùng danh sách của nó: 401, 402, 403, 404, 408, 429 và mọi mã từ 500": "model-router has a custom list of error codes; MKP uses its own: 401, 402, 403, 404, 408, 429 and every code from 500 up",
-  "model-router cũng khai tên này; MKP đang phục vụ": "model-router also defines this name; MKP is serving it",
-  "model-router không có combo tên %s": "model-router has no combo named %s",
-  "model-router vẫn phục vụ các tên này tới khi combo được bật.": "model-router keeps serving these names until the combo is switched on.",
-  "model-router đang phục vụ tên này": "model-router is serving this name",
   "máy chủ có %d model mới": "server has %d new models",
   "máy chủ gọi ra ngoài: %w": "outbound call through the server: %w",
   "máy chủ không báo kết thúc request trong một giờ, plugin tự chốt theo số liệu đã gom": "the server did not report the end of the request within an hour, the plugin settled it from the figures collected so far",
@@ -3111,7 +3094,6 @@
   "Đang tải bản sao lưu": "Downloading the backup",
   "Đang tắt": "Disabled",
   "Đang tắt hoặc không đọc được. Vẫn giữ khi lưu.": "Off or unreadable. Kept when you save.",
-  "Đang tắt, bật từng cái khi cần": "They are off; switch each one on when needed",
   "Đang tự tìm khoá quản trị từ panel CPA. Không cần nhập gì.": "Looking for the management key in the CPA panel. You do not need to enter anything.",
   "Đang đếm": "Counting",
   "Điền đường dẫn tuyệt đối tới config.yaml của CPA": "Enter the absolute path to CPA’s config.yaml",
@@ -3140,7 +3122,6 @@
   "Đã bỏ tên gọi khác": "Alias removed",
   "Đã bỏ đánh dấu": "Unmarked",
   "Đã bỏ ảnh nền": "Background image removed",
-  "Đã có trong MKP": "Already in MKP",
   "Đã cập nhật danh sách model Live": "Live model list updated",
   "Đã cập nhật dòng hạn mức": "Limit updated",
   "Đã cập nhật trạng thái": "Status updated",
@@ -4465,10 +4446,6 @@
    "fmtInt(t.ok)+' ok · '+fmtInt(t.failed)+' failed'"
   ],
   [
-   "ok('Đã nhập '+fmtInt(aliases.length)+' combo',",
-   "ok('Imported '+Shared.so(aliases.length, 'combo', 'combos'),"
-  ],
-  [
    "chia ? ['Tỷ trọng'] : []",
    "chia ? ['Weight'] : []"
   ],
@@ -4481,16 +4458,12 @@
    "pill('Cooldown, '+fmtInt(t.cooling_seconds)+' sec left', 'warn')"
   ],
   [
-   "['combo','Combo']];",
-   "['combo','Combos']];"
+   "['combos','Combo']",
+   "['combos','Combos']"
   ],
   [
-   "sectionHead('Combo', ",
-   "sectionHead('Combos', "
-  ],
-  [
-   "<h3>Combo</h3>",
-   "<h3>Combos</h3>"
+   "masthead('Model', 'Combo',",
+   "masthead('Model', 'Combos',"
   ]
  ]
 }

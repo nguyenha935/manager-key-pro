@@ -170,14 +170,6 @@ func (c *Combo) clone() *Combo {
 	return &out
 }
 
-func cloneAll(list []*Combo) []*Combo {
-	out := make([]*Combo, 0, len(list)+1)
-	for _, c := range list {
-		out = append(out, c.clone())
-	}
-	return out
-}
-
 func writeCombo(tx *sql.Tx, c *Combo) error {
 	if _, err := tx.Exec(`
 		INSERT INTO combos (id, alias, alias_key, strategy, cooldown_seconds, enabled, description, created_at, updated_at)
