@@ -59,6 +59,9 @@ type servedLink struct {
 // một request.
 const ServedOrder = `ORDER BY (match_method = '` + matchTraceID + `') DESC, requested_at DESC, id DESC`
 
+// ServedWhere là điều kiện để một lượt gọi được xét là đã phục vụ, đi cùng ServedOrder.
+const ServedWhere = `failed = 0 AND ` + notDiscarded
+
 // ServedAttemptID trả lượt gọi thành công mới nhất ghép về request theo mã
 // request gốc, và unique nói request có đúng một lượt như vậy.
 //
@@ -68,7 +71,7 @@ const ServedOrder = `ORDER BY (match_method = '` + matchTraceID + `') DESC, requ
 func ServedAttemptID(db *store.DB, requestID string) (id int64, unique, ok bool, err error) {
 	rows, err := db.SQL().Query(`
 		SELECT id, match_method FROM attempts
-		 WHERE request_id = ? AND failed = 0 `+ServedOrder+` LIMIT 2`, requestID)
+		 WHERE request_id = ? AND `+ServedWhere+` `+ServedOrder+` LIMIT 2`, requestID)
 	if err != nil {
 		return 0, false, false, err
 	}
@@ -128,13 +131,15 @@ func (e *Engine) servedAttempt(requestID string) (servedLink, bool) {
 // và ghi vào danh sách chưa có giá: tính 0 đồng cho một lượt đã phục vụ vì bảng
 // giá thiếu một hàng là đúng điều gói giá cấm.
 func (e *Engine) realModel(f *flow, att servedLink, ok bool) (string, pricing.Resolved, string) {
-	if !ok {
-		if f.ComboTarget != "" {
+	name, own := f.served()
+	if ok {
+		name = attemptModel(att.In)
+	} else if name == "" {
+		if f.ComboTarget != "" && !own {
 			return f.ModelResolved, f.Price, NoteComboNoHost
 		}
 		return f.ModelResolved, f.Price, ""
 	}
-	name := attemptModel(att.In)
 	if name == "" || name == f.ModelResolved {
 		return f.ModelResolved, f.Price, ""
 	}

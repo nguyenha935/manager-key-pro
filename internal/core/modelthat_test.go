@@ -21,6 +21,8 @@ type comboCố map[string][]string
 
 func (c comboCố) Targets(model string) []string { return c[model] }
 
+func (comboCố) Owns(string) bool { return false }
+
 // Hai giá biết trước. testModel là 1 micro mỗi token vào, 10 mỗi token ra.
 const (
 	modelĐích = "gpt-dich"

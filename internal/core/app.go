@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/nguyenha935/manager-key-pro/internal/account"
 	"github.com/nguyenha935/manager-key-pro/internal/api"
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
+	"github.com/nguyenha935/manager-key-pro/internal/combo"
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 	"github.com/nguyenha935/manager-key-pro/internal/crypto"
 	"github.com/nguyenha935/manager-key-pro/internal/embed"
@@ -85,6 +87,11 @@ type App struct {
 	SystemOne *systemone.Service
 	// Rerank phục vụ POST /v1/rerank và /v2/rerank trên cổng người dùng.
 	Rerank *rerank.Service
+	// Combo là kho combo của MKP; comboRouter đọc combo của plugin model-router khi máy có cả hai.
+	Combo       *combo.Store
+	comboRouter *combo.Router
+	// HostCall thay đường gọi ngược về CPA trong phép kiểm; nil là gọi CPA thật.
+	HostCall func(method string, request any) ([]byte, error)
 
 	// hostCache giữ bản đọc gần nhất của config.yaml (theo đường dẫn, mtime, cỡ)
 	// để đường /v1/models đọc khoá mượn CPA và force-model-prefix không phải giải YAML mỗi lượt.
@@ -210,6 +217,9 @@ func (a *App) Boot(cfg config.Config) error {
 		log.Printf("[mkp] %s; tạo key và lộ lại key sẽ không dùng được", fault)
 	}
 	a.Started = store.Now()
+	if err := a.mởCombo(hostpath.Path); err != nil {
+		return errors.Join(err, db.Close())
+	}
 
 	a.Engine = &request.Engine{
 		DB: db,
@@ -220,7 +230,7 @@ func (a *App) Boot(cfg config.Config) error {
 		Gate:     gateAdapter{db: db, servedByKind: a.servedByKind},
 		Served:   servedAdapter{db: db, own: a.ownServes},
 		Settings: settingsAdapter{db: db},
-		Combos:   catalog.NewComboSource(hostpath.Path),
+		Combos:   comboNguồn{kho: a.Combo, router: a.comboRouter},
 		HostWait: hostRecordWait,
 		Epoch:    a.Started,
 	}
@@ -334,8 +344,40 @@ func (a *App) servedByKind(kind, model string) (bool, bool) {
 		}
 		return a.Rerank.Serves(model)
 	default:
+		if a.Combo.Owns(model) {
+			return true, true
+		}
 		// Đường chat và đếm token đi vào CPA nên chỉ tra host_models của CPA.
-		return catalog.ServedLookup(a.DB)(model)
+		cóMặt, biết := catalog.ServedLookup(a.DB)(model)
+		return cóMặt && !a.comboĐãGỡ(model, catalog.OwnerOf(a.DB, model)), biết
+	}
+}
+
+// mởCombo nạp kho combo. path trả đường dẫn config.yaml của CPA, nơi khai combo của model-router.
+func (a *App) mởCombo(path func() string) error {
+	kho, err := combo.Open(a.DB)
+	if err != nil {
+		return err
+	}
+	kho.OnCount(func() {
+		a.đờiNay().chạyGộp("ghi số lượt combo", func(ctx context.Context) {
+			if ngủ(ctx, gomSốLượtCombo) {
+				a.ghiSốLượtCombo()
+			}
+		})
+	})
+	a.Combo, a.comboRouter = kho, combo.NewRouter(path)
+	return nil
+}
+
+// gomSốLượtCombo là thời gian gom số lượt combo trước mỗi lần ghi, để lượt gọi dồn dập không thành
+// chừng ấy giao dịch.
+const gomSốLượtCombo = 3 * time.Second
+
+// ghiSốLượtCombo xả số lượt combo đang gom trong bộ nhớ xuống bảng.
+func (a *App) ghiSốLượtCombo() {
+	if err := a.Combo.Flush(); err != nil {
+		log.Printf("[mkp] %v", err)
 	}
 }
 
@@ -463,6 +505,13 @@ func (a *App) dọnLịchSử(ctx context.Context) {
 	}
 	if err != nil {
 		log.Printf("[mkp] dọn lịch sử quá hạn giữ: %v", err)
+	}
+	mốc, err := history.Cutoff(a.DB, store.Now())
+	if err == nil {
+		err = a.Combo.Purge(mốc)
+	}
+	if err != nil {
+		log.Printf("[mkp] dọn số lượt combo quá hạn giữ: %v", err)
 	}
 }
 
@@ -740,6 +789,7 @@ func (a *App) Close() error {
 	if !d.đóng(closeWait) {
 		log.Printf("[mkp] tắt plugin khi còn việc nền chưa dừng sau %s", closeWait)
 	}
+	a.ghiSốLượtCombo()
 	return a.DB.Close()
 }
 
@@ -924,8 +974,12 @@ func (a *App) Pick(payload []byte) (scheduler.PickResponse, *scheduler.Refusal, 
 	pick := req.PickRequest
 	if cóPhạmVi {
 		pick.PackageScope = phạmVi.Refs
+		pick.MustPick = a.Engine != nil && a.Engine.ComboTrying(phạmVi.RequestID)
 	}
 	resp, refusal, err := scheduler.HandlePick(a.DB, pick, băm)
+	if pick.MustPick && refusal == nil {
+		a.Engine.NotePicked(phạmVi.RequestID, resp.AuthID)
+	}
 	if refusal != nil {
 		mãRequest := ""
 		if cóPhạmVi {
@@ -953,7 +1007,8 @@ func (a *App) ghiMãTừChối(requestID, keyHash, model string, code outcome.Co
 	if a.Engine == nil {
 		return
 	}
-	if a.Engine.NoteSchedulerRefusal(requestID, code) {
+	if requestID != "" {
+		a.Engine.NoteSchedulerRefusal(requestID, code)
 		return
 	}
 	key, errKey := keys.ByHash(a.DB, keyHash)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/nguyenha935/manager-key-pro/internal/account"
@@ -129,6 +130,12 @@ func (a *App) lọcDanhSáchModel(payload []byte) ([]byte, bool) {
 	ownByLower := make(map[string]extraprov.ServedOwnModel, len(ownList))
 	for _, om := range ownList {
 		ownByLower[strings.ToLower(om.Model)] = om
+	}
+
+	for _, c := range a.Combo.Book().All() {
+		if c.Enabled {
+			ownList = append(ownList, extraprov.ServedOwnModel{Model: c.Alias, OwnedBy: pluginOwner, SeenAt: c.UpdatedAt})
+		}
 	}
 
 	giữ, keyHợpLệ, errLọc := a.bộLọcKhảDụng(key, now, ownByLower)
@@ -423,9 +430,10 @@ func (a *App) bộLọcKhảDụng(key keys.Key, now int64, ownByLower map[strin
 	if err != nil {
 		return nil, false, err
 	}
-	gợiÝ := map[string]string{}
+	gợiÝ, chủ := map[string]string{}, map[string]string{}
 	if hostModels, errHM := catalog.ServedModels(a.DB); errHM == nil {
 		for _, m := range hostModels {
+			chủ[strings.ToLower(m.Model)] = m.OwnedBy
 			if m.ProviderHint != "" {
 				gợiÝ[m.Model] = m.ProviderHint
 			}
@@ -433,10 +441,9 @@ func (a *App) bộLọcKhảDụng(key keys.Key, now int64, ownByLower map[strin
 	}
 	theoNhàCC := map[string][]catalog.SourceCred{}
 
-	return func(tên string) bool {
-		if len(policy.AllowedModels(pk, []string{tên})) != 1 {
-			return false
-		}
+	// xétModel hỏi một model có chạy được không khi khách gọi nó bằng tênGọi: danh sách model của
+	// key và của gói xét tên gọi, còn nguồn thì xét model thật.
+	xétModel := func(tênGọi, tên string) bool {
 		cpaCreds, đãBiếtCPA := nguồnCPA[tên], biếtCPA[tên]
 		if !đãBiếtCPA {
 			if p := gợiÝ[tên]; p != "" {
@@ -468,7 +475,7 @@ func (a *App) bộLọcKhảDụng(key keys.Key, now int64, ownByLower map[strin
 			return false
 		}
 		for _, g := range groups {
-			ok, lọc, errG := request.GroupServesModel(a.DB, g, tên, now)
+			ok, lọc, errG := request.GroupServesModel(a.DB, g, tênGọi, now)
 			if errG != nil {
 				// Đọc hỏng thì không ẩn: ẩn nhầm là khách mất một model đang chạy.
 				log.Printf("[mkp] lọc danh sách model, xét gói %s: %v", g.ID, errG)
@@ -479,5 +486,14 @@ func (a *App) bộLọcKhảDụng(key keys.Key, now int64, ownByLower map[strin
 			}
 		}
 		return key.OverflowToWallet && chạyĐược(nil)
+	}
+	return func(tên string) bool {
+		if len(policy.AllowedModels(pk, []string{tên})) != 1 || a.comboĐãGỡ(tên, chủ[strings.ToLower(tên)]) {
+			return false
+		}
+		if đích := a.Combo.Targets(tên); len(đích) > 0 {
+			return slices.ContainsFunc(đích, func(m string) bool { return xétModel(tên, m) })
+		}
+		return xétModel(tên, tên)
 	}, true, nil
 }

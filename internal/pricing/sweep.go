@@ -142,6 +142,9 @@ func autoAliases(db *store.DB) ([]autoAliasRow, error) {
 // alias đang đứng chắn trước một giá thật vừa được nguồn niêm yết. Bảng tên gọi
 // khác được hỏi trước mọi bảng giá, nên phép che ấy là vĩnh viễn nếu không dọn.
 func staleReason(db *store.DB, row autoAliasRow) (string, bool) {
+	if isCombo(db, row.alias) {
+		return "là tên một combo", true
+	}
 	if _, err := Resolve(db, row.target); err != nil {
 		return "đích không còn giá", true
 	}
@@ -149,6 +152,11 @@ func staleReason(db *store.DB, row autoAliasRow) (string, bool) {
 		return "đã có giá thật", true
 	}
 	return "", false
+}
+
+func isCombo(db *store.DB, name string) bool {
+	var found int
+	return db.SQL().QueryRow(`SELECT 1 FROM combos WHERE alias_key = lower(?)`, name).Scan(&found) == nil
 }
 
 // resolvesWithoutAlias giải giá một tên mà bỏ qua bảng tên gọi khác.
@@ -195,12 +203,12 @@ func ReleaseAlias(tx *sql.Tx, model string) (string, error) {
 }
 
 // unresolvedModels liệt kê model cần map: máy chủ đang phục vụ, hoặc đã có
-// request hỏi tới, mà vẫn chưa giải được giá.
+// request hỏi tới, mà vẫn chưa giải được giá. Combo, của MKP hay của
+// model-router, không cần giá: tiền của nó tính theo model đã phục vụ.
 func unresolvedModels(db *store.DB) ([]string, error) {
 	rows, errQuery := db.SQL().Query(`
-		SELECT model FROM host_models
-		 UNION
-		SELECT model FROM unpriced_models`)
+		SELECT model FROM (SELECT model FROM host_models WHERE owned_by <> 'model-router' UNION SELECT model FROM unpriced_models) m
+		 WHERE NOT EXISTS (SELECT 1 FROM combos WHERE alias_key = lower(m.model))`)
 	if errQuery != nil {
 		return nil, fmt.Errorf("đọc model cần map: %w", errQuery)
 	}

@@ -48,6 +48,28 @@ mang nghĩa đó.
 Khung nhìn `request_view` là bề mặt đọc DUY NHẤT của mọi màn hình hiển thị số
 liệu request. Tiền chỉ có một nguồn, và khung nhìn đó là chỗ duy nhất cộng nó.
 
+## Combo: nhiều lần thử, vẫn một request
+
+`internal/combo` giữ các combo và chạy chúng. Một combo là một tên gọi trỏ tới danh sách có thứ tự gồm tên model phẳng
+hoặc combo khác. Không có cột hay trường nào cho nhà cung cấp.
+
+1. `model.route` nhận tên combo đang bật từ ảnh chụp trong bộ nhớ (`Book`). Máy chủ hỏi hook này cho mọi request, nên nó
+   không đọc cơ sở dữ liệu và không giải thân request.
+2. Request của khách vẫn qua cổng vào, giữ chỗ và chốt đúng MỘT lần. Mỗi model được thử là một `host.model.execute` hay
+   `host.model.execute_stream` lồng bên trong, mang nguyên tiêu đề của khách, nên giới hạn của key và gói áp như gọi thẳng.
+3. Chỉ đổi model khi khách chưa nhận byte nào. Luật đổi model nằm ở `judge`; model bị chính plugin từ chối vì quyền của
+   key thì không cooldown.
+4. Máy chủ không gọi hook «đã chọn credential» cho lượt do chính plugin chạy, nên cổng chọn credential luôn tự chọn cho
+   lượt ấy theo đúng cách của máy chủ (`nhucpa.go`) rồi ghi lại. `ComboRun` nhớ model đang trả lời khách; dòng chốt lấy
+   tên, giá và credential theo nó, kể cả khi luồng bị ngắt.
+5. Cooldown và con trỏ chia lượt chỉ ở trong bộ nhớ. Số lượt theo ngày nằm ở `combo_target_days`.
+6. Nạp nóng bản mới thì luồng combo đang chạy đi nốt ở bản cũ mà không đụng dữ liệu; chỉ tắt hẳn mới huỷ chúng.
+
+Máy chủ chỉ hỏi lại danh sách model của plugin khi nạp lại cấu hình. Vì vậy cổng vào và danh sách `/v1/models` đọc combo
+từ kho của plugin chứ không chờ danh sách ấy.
+
+Phần định tuyến chép có sửa từ plugin `cpa-plugin-model-router` (MIT), giấy phép ở `internal/combo/LICENSE-model-router.txt`.
+
 ## Hạn giữ lịch sử: cộng dồn rồi mới xoá
 
 Chi tiết của một lượt giữ `history_retention_days` ngày (mặc định 90, 0 là giữ mãi). Quá hạn thì gói `history` cộng nó vào
@@ -294,14 +316,19 @@ lượng, tối đa 50 hàng mỗi lần chốt.
 - Từ chối ở hook chọn credential phải đi bằng envelope lỗi kèm mã trạng thái. Một
   câu trả lời rỗng bị máy chủ đọc thành "plugin không xử lý" và nó tự chọn, tức
   cổng chặn thành vô hiệu.
-- Plugin gọi ngược về máy chủ bằng ba callback:
+- Plugin gọi ngược về máy chủ bằng các callback:
   - `host.auth.list`: danh sách credential cho danh mục. Nó KHÔNG mang danh sách
     model; model lấy riêng qua cổng loopback.
   - `host.auth.get`: chỉ dùng cho phép dò hạn mức. Nó trả trọn tệp xác thực, gồm cả
     access token và refresh token; phép dò đọc trường cần dùng rồi thả, không lưu và
     không ghi ra nhật ký.
   - `host.http.do`: gửi lời gọi dò hạn mức qua máy chủ, theo proxy của máy chủ.
-- Ngoài ba callback ấy, plugin tự đọc `config.yaml` của máy chủ (có các api-key trong đó)
+  - `host.model.execute`, `host.model.execute_stream`, `host.model.stream_read`, `host.model.stream_close`: chạy một
+    model của combo. Luôn kèm `host_callback_id` của lượt gọi ngoài; thiếu nó thì khách ngắt không dừng được lượt này
+    và bản ghi mức dùng của nó không ghép về đâu.
+  - `host.stream.emit`, `host.stream.close`: trả luồng của combo cho khách.
+  - `host.context.done`: hỏi khách còn đó không, trước mỗi lần thử và sau mỗi lần hỏng.
+- Ngoài các callback ấy, plugin tự đọc `config.yaml` của máy chủ (có các api-key trong đó)
   và các tệp trong thư mục xác thực (chỉ giữ tên tệp, loại, email và cờ tắt, hết hạn). Nó
   tự mở kết nối ra ngoài để tải bảng giá và tỷ giá, gọi nguồn của API bổ sung, gọi
   Telegram, và chạy `cloudflared` khi bật đường hầm nhanh.

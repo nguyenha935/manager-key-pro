@@ -764,6 +764,13 @@ CREATE TABLE IF NOT EXISTS request_count_results (
     input_tokens INTEGER NOT NULL
 );
 
+-- Request mà chính plugin chạy dưới dạng combo, ghi lúc chốt. served là đích đã trả lời khách, chữ
+-- thường và không có hậu tố mức suy luận; rỗng khi không đích nào trả lời.
+CREATE TABLE IF NOT EXISTS request_combos (
+    request_id TEXT PRIMARY KEY REFERENCES requests(request_id) ON DELETE CASCADE,
+    served     TEXT NOT NULL
+);
+
 -- Phần giữ chỗ lúc nhận request. Đóng lại trong chính giao dịch chốt tiền,
 -- nên không có vòng quét nào đi dọn nó. Bản trước có hai vòng như vậy, và một
 -- trong hai chạy trên đường đọc màn hình tổng quan, ba giây một lần, nên nó
@@ -1433,4 +1440,41 @@ CREATE TABLE IF NOT EXISTS extra_marks (
     model     TEXT NOT NULL,
     marked_at INTEGER NOT NULL,
     PRIMARY KEY (kind, model)
+);
+
+-- Combo: một tên gọi trỏ tới nhiều model xếp thứ tự. ref là tên model phẳng, hoặc mã của
+-- combo con; không có cột nào cho nhà cung cấp.
+CREATE TABLE IF NOT EXISTS combos (
+    id               TEXT PRIMARY KEY,
+    alias            TEXT NOT NULL,
+    alias_key        TEXT NOT NULL UNIQUE,
+    strategy         TEXT NOT NULL CHECK (strategy IN ('priority', 'round-robin')),
+    cooldown_seconds INTEGER NOT NULL CHECK (cooldown_seconds > 0),
+    enabled          INTEGER NOT NULL DEFAULT 0,
+    description      TEXT NOT NULL DEFAULT '',
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS combo_targets (
+    combo_id TEXT NOT NULL REFERENCES combos(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    kind     TEXT NOT NULL CHECK (kind IN ('model', 'combo')),
+    ref      TEXT NOT NULL,
+    weight   INTEGER NOT NULL DEFAULT 1 CHECK (weight > 0),
+    PRIMARY KEY (combo_id, position),
+    UNIQUE (combo_id, kind, ref)
+);
+
+CREATE TABLE IF NOT EXISTS combo_target_days (
+    combo_id      TEXT NOT NULL REFERENCES combos(id) ON DELETE CASCADE,
+    model         TEXT NOT NULL,
+    day           TEXT NOT NULL,
+    ok            INTEGER NOT NULL DEFAULT 0,
+    failed        INTEGER NOT NULL DEFAULT 0,
+    skipped       INTEGER NOT NULL DEFAULT 0,
+    last_error_at INTEGER NOT NULL DEFAULT 0,
+    last_status   INTEGER NOT NULL DEFAULT 0,
+    last_error    TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (combo_id, model, day)
 );

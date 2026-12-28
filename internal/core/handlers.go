@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/nguyenha935/manager-key-pro/internal/combo"
 	"github.com/nguyenha935/manager-key-pro/internal/config"
 )
 
@@ -15,6 +16,9 @@ import (
 // diện và kiểu này thoả nó.
 type Handlers struct {
 	App *App
+	// luồng sống theo bản plugin chứ không theo một lần Boot: nhường chỗ cho bản mới thì các
+	// luồng combo đang chạy vẫn chạy nốt, chỉ tắt hẳn mới huỷ chúng.
+	luồng combo.Streams
 }
 
 // New dựng bộ xử lý quanh một App chưa khởi động.
@@ -81,6 +85,7 @@ func (h *Handlers) Register(payload []byte) ([]byte, error) {
 		if err := h.App.Boot(cfg); err != nil {
 			return nil, fmt.Errorf("khởi động: %w", err)
 		}
+		h.luồng.Open()
 		log.Printf("[mkp] khởi động xong")
 	}
 	return pluginRegistration()
@@ -251,6 +256,14 @@ func (h *Handlers) Quiesce() ([]byte, error) {
 		return nil, fmt.Errorf("nhường chỗ: %w", err)
 	}
 	return okRaw(`{}`)
+}
+
+// Shutdown tắt hẳn bản plugin này: huỷ các luồng combo đang chạy, rồi đóng.
+func (h *Handlers) Shutdown() error {
+	if !h.luồng.Shutdown(chờLuồngCombo) {
+		log.Printf("[mkp] tắt plugin khi còn luồng combo chưa dừng sau %s", chờLuồngCombo)
+	}
+	return h.Close()
 }
 
 // Close đóng plugin.

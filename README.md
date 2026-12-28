@@ -64,6 +64,16 @@ Input, cache read, cache write and output tokens each have their own price. Open
 - **Margins by multiplier:** per provider, per credential, or a discount for one key.
 - **Failed requests:** nothing delivered means nothing charged. A broken stream is charged for the part that was delivered or processed.
 
+## One name, several models behind it
+
+Pick a name such as `assistant` and put the models in order. When the first one fails or runs out of quota, the customer still gets an answer from the next one and changes nothing on their side.
+
+- **Model names only.** Which source serves the call is up to CPA, the same as calling the model directly.
+- **In order or shared out.** Split calls by weight, and put one combo inside another.
+- **Broken models stand out.** The Combo tab shows each model's successes, failures, cooldown and last error.
+- **Billed by the model that answered.** Failed attempts cost nothing.
+- **Import from the Model Router plugin** with one button.
+
 ## Four APIs CPA does not have
 
 They use the same keys, plans and wallets as chat requests.
@@ -144,4 +154,4 @@ The screenshots show the real plugin with made-up customers and numbers.
 
 Built and maintained by **Nguyen Thanh Ha** ([@nguyenha935](https://github.com/nguyenha935)). If MKP is useful to you, a star helps other CPA users find it. Questions and ideas are welcome in [Issues](https://github.com/nguyenha935/manager-key-pro/issues).
 
-Released under the [MIT](LICENSE) license.
+Released under the [MIT](LICENSE) license. The combo routing is adapted from [cpa-plugin-model-router](https://github.com/markhuangai/cpa-plugin-model-router), also [MIT](internal/combo/LICENSE-model-router.txt).

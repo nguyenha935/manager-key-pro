@@ -13,10 +13,15 @@ type Handlers interface {
 	Complete(payload []byte) ([]byte, error)
 	Usage(payload []byte) ([]byte, error)
 	SchedulerPick(payload []byte) ([]byte, error)
+	ModelRegister() ([]byte, error)
+	ModelRoute(payload []byte) ([]byte, error)
+	ExecutorExecute(payload []byte) ([]byte, error)
+	ExecutorExecuteStream(payload []byte) ([]byte, error)
+	ExecutorCountTokens() ([]byte, error)
 	ManagementRegister() ([]byte, error)
 	ManagementHandle(payload []byte) ([]byte, error)
 	Quiesce() ([]byte, error)
-	Close() error
+	Shutdown() error
 }
 
 var handlers Handlers

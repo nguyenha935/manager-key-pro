@@ -245,26 +245,11 @@ func (e *Engine) admit(in InterceptPayload) admitResult {
 	//
 	// Lỗi ở đây chỉ còn là lỗi đọc cơ sở dữ liệu. Không đọc nổi bảng giá thì từ
 	// chối, vì lúc đó ta không biết model này có giá hay không.
-	resolved, errPrice := pricing.ResolveForBilling(e.DB, f.ModelResolved)
+	resolved, errPrice := e.admitPrice(f)
 	if errPrice != nil {
 		logf("giải giá %s: %v", f.ModelResolved, errPrice)
 		return e.refuseOpened(f, Decision{Code: outcome.CodeAccountingUnavailable,
 			Message: "Không đọc được bảng giá, tạm thời không phục vụ", HTTPStatus: 503})
-	}
-	if resolved.Origin == pricing.OriginUnpricedFree {
-		if combo, target, ok := e.comboPrice(f.ModelResolved); ok {
-			// Combo không có giá của riêng nó, và đó không phải một thiếu sót
-			// để báo: giá của nó là giá đích đã phục vụ, biết lúc chốt.
-			resolved = combo
-			f.ComboTarget = target
-		} else {
-			if err := pricing.NoteUnpriced(e.DB, f.ModelResolved); err != nil {
-				logf("ghi model chưa có giá: %v", err)
-			}
-			// Gặp model chưa có giá là một trong bốn sự kiện xin đồng bộ giá: có
-			// thể nguồn công khai đã niêm yết mà bảng chưa hỏi lại.
-			pricing.RequestSync(e.DB, "model "+f.ModelResolved+" chưa có giá")
-		}
 	}
 	f.Price = resolved
 	// Hệ số ở đây CHỈ CÓ tầng key, và đó là tất cả những gì biết được lúc này:
@@ -486,7 +471,10 @@ type stampInput struct {
 	AuthLabel    string
 	AuthBaseURL  string
 	AuthProvider string
-	FirstChunk   int64
+	// AuthFinal nói bốn cột credential là số liệu cuối kể cả khi rỗng: combo do chính plugin chạy
+	// không được giữ credential của một đích đã bỏ.
+	AuthFinal  bool
+	FirstChunk int64
 	// ModelResolved là tên model đã thật sự phục vụ, rỗng khi nó trùng tên đã
 	// giải lúc nhận. Cùng hình dạng CASE WHEN như bốn cột credential.
 	ModelResolved string
@@ -516,18 +504,18 @@ func stampTx(tx *sql.Tx, requestID string, in stampInput) error {
 		       error_code     = ?,
 		       error_detail   = ?,
 		       http_status    = ?,
-		       selected_auth_id = CASE WHEN ? <> '' THEN ? ELSE selected_auth_id END,
-		       auth_label       = CASE WHEN ? <> '' THEN ? ELSE auth_label END,
-		       auth_base_url    = CASE WHEN ? <> '' THEN ? ELSE auth_base_url END,
-		       auth_provider    = CASE WHEN ? <> '' THEN ? ELSE auth_provider END,
+		       selected_auth_id = CASE WHEN ? OR ? <> '' THEN ? ELSE selected_auth_id END,
+		       auth_label       = CASE WHEN ? OR ? <> '' THEN ? ELSE auth_label END,
+		       auth_base_url    = CASE WHEN ? OR ? <> '' THEN ? ELSE auth_base_url END,
+		       auth_provider    = CASE WHEN ? OR ? <> '' THEN ? ELSE auth_provider END,
 		       model_resolved   = CASE WHEN ? <> '' THEN ? ELSE model_resolved END,
 		       first_chunk_at = CASE WHEN ? > 0 THEN ? ELSE first_chunk_at END
 		 WHERE request_id = ? AND finalized_at IS NULL`,
 		in.At, in.By, string(in.Outcome), string(in.Code), cap2k(in.Detail), in.HTTPStatus,
-		in.AuthID, in.AuthID,
-		in.AuthLabel, in.AuthLabel,
-		in.AuthBaseURL, in.AuthBaseURL,
-		in.AuthProvider, in.AuthProvider,
+		in.AuthFinal, in.AuthID, in.AuthID,
+		in.AuthFinal, in.AuthLabel, in.AuthLabel,
+		in.AuthFinal, in.AuthBaseURL, in.AuthBaseURL,
+		in.AuthFinal, in.AuthProvider, in.AuthProvider,
 		in.ModelResolved, in.ModelResolved,
 		in.FirstChunk, in.FirstChunk, requestID)
 	if err != nil {

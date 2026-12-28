@@ -92,5 +92,7 @@ func AttachManagement(a *App) {
 		Live:       a.Live,
 		SystemOne:  a.SystemOne,
 		Rerank:     a.Rerank,
+		Combo:      a.Combo,
+		Router:     a.comboRouter,
 	}}
 }

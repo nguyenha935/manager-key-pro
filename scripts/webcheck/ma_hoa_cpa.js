@@ -35,7 +35,7 @@ const TRA = {
   'GET /cpa/auths': () => ({ auths: [{ id: CRED, provider: NCC, label: 'nhan' + DAU, status: 'la' + DAU, status_message: 'vi' + DAU, base_url: 'https://' + DAU }],
     providers: [{ provider: NCC, accounts: 1 }], provider_labels: { [NCC]: 'Ten' + DAU } }),
   'GET /cpa/models': () => ({ models: [{ model: MODEL }] }),
-  'GET /pricing/effective': () => ({ hold_default: 1, rows: [{ model: MODEL, provider: NCC, origin: 'base:provider:n' + DAU }, { model: 'x' + MODEL, origin: 'alias:' + MODEL }, { model: 'y', origin: 'la' + DAU }],
+  'GET /pricing/effective': () => ({ hold_default: 1, rows: [{ model: MODEL, provider: NCC, origin: 'base:provider:n' + DAU }, { model: 'x' + MODEL, origin: 'alias:' + MODEL }, { model: 'y', origin: 'la' + DAU }, { model: 'cb' + DAU, origin: 'combo', admin_set: true }],
     sync_state: JSON.stringify({ at: 1, reason: 'ld' + DAU, sources: [{ source: 'provider:n' + DAU, state: 'st' + DAU, error: 'er' + DAU }] }) }),
   'GET /pricing/alias': () => ({ alias: [{ alias: 'al' + DAU, target: MODEL, note: 'gc' + DAU }] }),
   'GET /embeddings': () => ({ marks: ['dd' + DAU], providers: [kho.nguon], scan: { error: 'quet' + DAU },

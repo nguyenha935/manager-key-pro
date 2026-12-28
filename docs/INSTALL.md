@@ -132,7 +132,8 @@ Both pages are available in English, Vietnamese, Simplified and Traditional Chin
 ### CPA's config.yaml
 
 MKP reads this file to get the credential catalog, the prices per provider, the
-model-router combos and CPA's API port. It looks for the file in this order:
+combos of the Model Router plugin and CPA's API port. MKP never writes to it. It
+looks for the file in this order:
 
 1. The path entered by hand in **System · Paths** (takes effect at once, no
    restart needed).
@@ -197,7 +198,7 @@ the customer portal, and every other path goes to CPA. The admin page shows the 
 and configuration samples already filled in with this machine's values.
 
 `/v1/embeddings`, `/v1/rerank`, `/v2/rerank`, `/v1/systemone` and Gemini Live go to the
-customer portal port because CPA has none of these four APIs. MKP serves them itself, see sections 4, 5 and 6.
+customer portal port because CPA has none of these four APIs. MKP serves them itself, see sections 5, 6 and 7.
 
 **CPA's management page must not be reachable from the Internet.** With a proxy or tunnel on the same
 machine, CPA sees every call as coming from `127.0.0.1`, so `allow-remote: false` does not keep
@@ -361,7 +362,37 @@ enough space, the log says that the copy could not be made. To roll back:
 If the new version did not upgrade the schema, skip step 2. Once everything runs well, you can delete
 the `truoc-v…` file.
 
-## 4. Embeddings
+## 4. Combos
+
+A combo is one name that points to several models. Customers call that name like any model. When the first model fails or
+runs out of quota, MKP moves on to the next one and puts the failed model on cooldown.
+
+Open **Pricing · Combo**, click **Create combo**, give it a name and put the models in the order you want. It can be called as soon
+as it is saved.
+
+- **MKP moves to the next model** when a model answers 401, 402, 403, 404, 408, 429 or any status from 500, when the
+  connection drops, or when no source is left. A bad request (400, 409, 413, 422) is returned at once, because every model
+  would answer the same.
+- **Once the customer has received text, there is no switching**: a stream that breaks ends with an error.
+- **If every model fails**, the customer gets 503. If every model is on cooldown, the customer gets 429.
+- **Billing** follows the model that answered, once per request.
+- **The allowed models** of keys and plans check the combo name. Allowing `combo-a` is enough; the models inside do not
+  need to be listed.
+- **Provider and credential limits** of the key and the plan still apply to each model inside.
+- In the model lists of Codex, Claude Code and Gemini, a new combo shows up after the next time CPA reloads its config.
+
+### Moving from the Model Router plugin
+
+1. On the Combo tab, click **Import from Model Router**, look at the preview and choose the combos. They are created
+   switched off, so Model Router keeps serving them.
+2. Switch the combos on one by one. MKP takes over a name at once, and Model Router takes it back at once when you switch
+   it off.
+3. When all of them work, disable the Model Router plugin in CPA at a moment with no traffic: CPA cuts the requests it is
+   still running.
+
+To go back to an MKP version without combos, enable Model Router again first.
+
+## 5. Embeddings
 
 CPA has no `/v1/embeddings` endpoint (checked up to version 8.0.29). MKP serves it
 on the customer portal port, using **the credentials declared in CPA's own
@@ -426,7 +457,7 @@ or when that file is broken; keys already read from `config.yaml` before that ke
 does not report token counts (Google's OpenAI-compatible endpoint is one measured
 example), MKP estimates them from the request length, and the settlement line says it is an estimate.
 
-## 5. Gemini Live
+## 6. Gemini Live
 
 CPA has no Gemini Live `BidiGenerateContent` WebSocket endpoint (checked up to
 version 8.0.58): customers who call it get a 404. MKP serves it on the customer portal port,
@@ -485,7 +516,7 @@ The **Extra APIs** page, *Gemini Live* tab, shows the address for customers, the
 declared in `config.yaml` and the open sessions. Restarting CPA closes every session
 with code 1012; the turn in progress at that moment is not charged.
 
-## 6. Decision (System One)
+## 7. Decision (System One)
 
 **Decision** models (Jev by TypeSafe AI, Gemini Decision 1, the decision models of
 Baseten, Perplexity, Microsoft and others) do not generate text: the customer sends a state (`state`)

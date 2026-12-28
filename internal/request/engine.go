@@ -115,13 +115,13 @@ type Settings interface {
 	TrustedIPHeader() string
 }
 
-// Combos trả lời một tên model có phải combo của plugin model-router trên máy
-// chủ không, và trỏ tới những model nào.
+// Combos trả lời một tên gọi có phải combo không, và trỏ tới những model nào. Combo của chính
+// plugin và combo của plugin model-router cùng đi qua đây.
 type Combos interface {
-	// Targets trả các model đích theo thứ tự khai, rỗng khi tên không phải
-	// combo. Không đọc được cấu hình cũng trả rỗng: cổng nhận vẫn chạy như
-	// với một model chưa có giá.
+	// Targets trả các model đích theo thứ tự khai, rỗng khi tên không phải combo.
 	Targets(model string) []string
+	// Owns nói tên gọi là combo đang bật do CHÍNH plugin này chạy.
+	Owns(model string) bool
 }
 
 // Engine giữ mọi thứ cần để chạy một request.
@@ -241,6 +241,13 @@ type flow struct {
 	// ComboTarget là đích combo đã dùng để giữ chỗ, rỗng khi tên gọi không
 	// phải combo. Xem comboPrice.
 	ComboTarget string
+	// ComboTry là đích đang được thử, ComboPicked nói cổng chọn credential đã cho đích ấy đi. Chỉ
+	// combo do chính plugin chạy mới có, xem ComboRun.
+	ComboTry    string
+	ComboPicked bool
+	// comboServed là đích đang trả lời khách: nil khi request không phải combo do chính plugin chạy,
+	// rỗng khi chưa đích nào trả lời. Nguyên tử vì đường đọc nó có thể đang giữ mu.
+	comboServed atomic.Pointer[string]
 
 	OverflowToWallet bool
 
@@ -284,7 +291,7 @@ func (e *Engine) forget(requestID string) { e.flows.Delete(requestID) }
 
 // lookupByTrace tìm request đang chạy theo mã request HTTP gốc.
 //
-// Combo của model-router là model do một plugin phục vụ: máy chủ gọi hook
+// Combo của model-router là model do một plugin KHÁC phục vụ: máy chủ gọi hook
 // "đã chọn credential" của request gốc TRƯỚC khi có credential nào, rồi plugin
 // ấy chạy lại request cho model đích dưới một mã request MỚI. Credential thật vì
 // thế tới đây kèm một mã plugin này không biết. Đo ngày 2026-09-25: mọi
