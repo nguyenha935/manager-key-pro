@@ -1,9 +1,6 @@
 package combo
 
 import (
-	"database/sql"
-	"errors"
-	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -41,26 +38,16 @@ type hostPlugins struct {
 }
 
 type routerConfig struct {
-	Enabled  *bool         `yaml:"enabled"`
-	Routes   []routerRoute `yaml:"routes"`
-	Legacy   []routerRoute `yaml:"model-routes"`
-	Fallback struct {
-		On []int `yaml:"fallback_on_status"`
-		No []int `yaml:"no_fallback_on_status"`
-	} `yaml:"fallback"`
+	Enabled *bool         `yaml:"enabled"`
+	Routes  []routerRoute `yaml:"routes"`
+	Legacy  []routerRoute `yaml:"model-routes"`
 }
 
 type routerRoute struct {
-	Alias          string `yaml:"alias"`
-	Strategy       string `yaml:"strategy"`
-	Cooldown       int64  `yaml:"cooldown_seconds"`
-	LegacyCooldown int64  `yaml:"cooldown-seconds"`
-	Targets        []struct {
-		Model    string `yaml:"model"`
-		Group    string `yaml:"group"`
-		Provider string `yaml:"provider"`
-		Family   string `yaml:"family"`
-		Weight   int64  `yaml:"weight"`
+	Alias   string `yaml:"alias"`
+	Targets []struct {
+		Model string `yaml:"model"`
+		Group string `yaml:"group"`
 	} `yaml:"targets"`
 	Models []string `yaml:"models"`
 }
@@ -166,143 +153,4 @@ func flattenRoutes(routes []routerRoute) map[string][]string {
 		out[root] = leaves
 	}
 	return out
-}
-
-// ImportRow là một combo của model-router ở dạng MKP sẽ tạo, trước khi tạo.
-type ImportRow struct {
-	Combo
-	// Exists nói MKP đã có combo cùng tên.
-	Exists bool `json:"exists"`
-	// Notes nói những gì sẽ khác bản gốc.
-	Notes []string `json:"notes"`
-}
-
-// ImportPreview là câu trả lời của bước xem trước.
-type ImportPreview struct {
-	// Found nói config.yaml có khối model-router; Active nói plugin ấy đang bật.
-	Found  bool        `json:"found"`
-	Active bool        `json:"active"`
-	Combos []ImportRow `json:"combos"`
-	Notes  []string    `json:"notes"`
-}
-
-// ErrNoRouter báo không đọc được cấu hình model-router.
-var ErrNoRouter = errors.New("không đọc được cấu hình model-router trong config.yaml của CPA")
-
-// Preview đọc combo của model-router mà không ghi gì.
-func (s *Store) Preview(path string) (ImportPreview, error) {
-	out := ImportPreview{Combos: []ImportRow{}, Notes: []string{}}
-	cfg, found, err := readRouter(path)
-	if err != nil {
-		return out, fmt.Errorf("%w: %v", ErrNoRouter, err)
-	}
-	out.Found, out.Active = found, found && cfg.on()
-	if len(cfg.Fallback.On)+len(cfg.Fallback.No) > 0 {
-		out.Notes = append(out.Notes, "model-router có danh sách mã lỗi riêng; MKP dùng danh sách của nó: 401, 402, 403, 404, 408, 429 và mọi mã từ 500")
-	}
-	b := s.Book()
-	for _, r := range cfg.Routes {
-		row := ImportRow{Combo: Combo{Alias: strings.TrimSpace(r.Alias), Strategy: r.Strategy,
-			CooldownSeconds: max(r.Cooldown, r.LegacyCooldown)}, Notes: []string{}}
-		if row.Strategy == "" {
-			row.Strategy = Priority
-		}
-		if row.CooldownSeconds == 0 {
-			row.CooldownSeconds = DefaultCooldown
-		}
-		at := map[string]int{}
-		add := func(kind, model string, weight int64) {
-			t := Target{Kind: kind, Model: strings.TrimSpace(model), Weight: max(weight, 1)}
-			k := kind + ":" + nameKey(model)
-			if i, dup := at[k]; dup {
-				row.Targets[i].Weight += t.Weight
-				row.Notes = append(row.Notes, "gộp các dòng trùng của "+t.Model)
-				return
-			}
-			at[k] = len(row.Targets)
-			row.Targets = append(row.Targets, t)
-		}
-		for _, t := range r.Targets {
-			if t.Group != "" {
-				add(KindCombo, t.Group, t.Weight)
-				continue
-			}
-			if pin := t.Provider + t.Family; pin != "" {
-				row.Notes = append(row.Notes, "bỏ phần khoá nguồn "+pin+" ở "+t.Model)
-			}
-			add(KindModel, t.Model, t.Weight)
-		}
-		for _, m := range r.Models {
-			add(KindModel, m, 1)
-		}
-		_, row.Exists = b.Find(row.Alias)
-		out.Combos = append(out.Combos, row)
-	}
-	return out, nil
-}
-
-// Import tạo các combo đã chọn, tất cả ở trạng thái TẮT, trong một giao dịch: hỏng một cái thì
-// không cái nào được tạo.
-func (s *Store) Import(path string, aliases []string) ([]*Combo, error) {
-	preview, err := s.Preview(path)
-	if err != nil {
-		return nil, err
-	}
-	s.write.Lock()
-	defer s.write.Unlock()
-	want := map[string]Combo{}
-	for _, a := range aliases {
-		i := slices.IndexFunc(preview.Combos, func(r ImportRow) bool { return nameKey(r.Alias) == nameKey(a) })
-		if i < 0 {
-			return nil, invalid("model-router không có combo tên %s", a)
-		}
-		want[nameKey(a)] = preview.Combos[i].Combo
-	}
-	if len(want) == 0 {
-		return nil, invalid("chưa chọn combo nào để nhập")
-	}
-	var (
-		b    = s.Book()
-		made []*Combo
-	)
-	for len(want) > 0 {
-		progress := false
-		for _, row := range preview.Combos {
-			k := nameKey(row.Alias)
-			c, pending := want[k]
-			if !pending || slices.ContainsFunc(c.Targets, func(t Target) bool {
-				_, waiting := want[nameKey(t.Model)]
-				return t.Kind == KindCombo && waiting && nameKey(t.Model) != k
-			}) {
-				continue
-			}
-			for _, t := range c.Targets {
-				if _, ok := b.Find(t.Model); t.Kind == KindCombo && !ok {
-					return nil, invalid("combo %s cần combo %s, hãy chọn nhập cả hai", c.Alias, t.Model)
-				}
-			}
-			ready, err := b.prepare(c)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", c.Alias, err)
-			}
-			made = append(made, ready)
-			b = newBook(append(cloneAll(b.list), ready.clone()))
-			delete(want, k)
-			progress = true
-		}
-		if !progress {
-			return nil, invalid("các combo của model-router lồng nhau thành vòng")
-		}
-	}
-	if err := s.db.Tx(func(tx *sql.Tx) error {
-		for _, c := range made {
-			if err := writeCombo(tx, c); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return made, s.reload()
 }

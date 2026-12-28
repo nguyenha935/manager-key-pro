@@ -12,18 +12,13 @@ const ngau = n => { hat = Math.imul(hat ^ (hat >>> 15), 1 | hat); hat ^= hat + M
 
 const dich = (model, o) => ({ kind: 'model', model, weight: 1, cooling_seconds: 0, ok: 0, failed: 0, skipped: 0, last_error_at: 0, last_status: 0, last_error: '', missing: false, ...o });
 const TEN = ['m-a', 'm-b', 'm-c', 'm-d', 'M-Hoa', 'm "nháy" \'đơn\'', 'm<b>&x', 'm\\"+x+"', 'm' + DAU];
-const CHA = { id: 'combo_cha', alias: 'cha', strategy: 'priority', cooldown_seconds: 60, enabled: true, description: '', parents: null, shadowed: false, targets: [dich('m-a'), { ...dich('con' + DAU), kind: 'combo' }] };
-const CON = { id: 'combo_con', alias: 'con' + DAU, strategy: 'round-robin', cooldown_seconds: 45, enabled: false, description: 'ghi chú' + DAU, parents: ['cha'], shadowed: true,
+const CHA = { id: 'combo_cha', alias: 'cha', strategy: 'priority', cooldown_seconds: 60, enabled: true, description: '', parents: null, targets: [dich('m-a'), { ...dich('con' + DAU), kind: 'combo' }] };
+const CON = { id: 'combo_con', alias: 'con' + DAU, strategy: 'round-robin', cooldown_seconds: 45, enabled: false, description: 'ghi chú' + DAU, parents: ['cha'],
   targets: [dich('m-b', { weight: 3 }), dich('m-c', { weight: 2, ok: 0, failed: 4, last_status: 404, last_error_at: 1, last_error: 'hết' + DAU })] };
-const NHAP = { found: true, active: true, notes: ['chung' + DAU], combos: [
-  { alias: 'nhap-1' + DAU, strategy: 'priority', cooldown_seconds: 60, exists: false, notes: ['bỏ' + DAU], targets: [dich('m-a')] },
-  { alias: 'nhap-2', strategy: 'round-robin', cooldown_seconds: 60, exists: false, notes: [], targets: [dich('m-b')] },
-  { alias: 'cha', strategy: 'priority', cooldown_seconds: 60, exists: true, notes: [], targets: [dich('m-a')] }] };
 const TRA = {
   '/combos': { combos: [CHA, CON], days: 7 },
   '/cpa/models': { models: TEN.map(Model => ({ Model, OwnedBy: 'x', Kind: '' })).concat([{ Model: 'cha', Kind: 'combo' }, { Model: 'con' + DAU, Kind: 'combo' }, { Model: 'ngoai', Kind: 'combo' }, { Model: 'chi-plugin', Kind: 'plugin' }]) },
   '/combos/usage': { alias: 'con' + DAU, parents: ['cha' + DAU], keys: 0, packages: 0, key_packages: 0 },
-  '/combos/import': NHAP,
   '/pricing/effective': { rows: [], hold_default: 1 },
 };
 const gui = [];
@@ -58,7 +53,7 @@ const fetch = async (url, o = {}) => {
   const luu = async (o = {}) => { dat({ 'cb-ten': 'ten-thu', 'cb-cd': '60', 'cb-note': '', ...o }); return (await lam('await luuCombo()')).gui; };
   const nhipLive = async () => { for (const n of t.nhip.filter(n => n.ms === 5000)) await n.f(); };
 
-  await lam(`priceTab = 'combo'; await navigate('pricing')`);
+  await lam(`await navigate('combos')`);
   la('trang mở được', /id="combo-trang"/.test(t.ghi.join('')), true);
 
   /* ===== Gửi đi đúng thứ tự đang hiện, sau MỌI chuỗi lên, xuống, bỏ, thêm ===== */
@@ -164,8 +159,8 @@ const fetch = async (url, o = {}) => {
     }
   }
 
-  /* ===== Bật tắt, xoá, nhập ===== */
-  const trang = (await lam(`priceTab = 'combo'; await navigate('pricing')`)).ve;
+  /* ===== Bật tắt, xoá ===== */
+  const trang = (await lam(`await navigate('combos')`)).ve;
   const batTat = [...trang.matchAll(/onchange="(batCombo[^"]*)"/g)].map(m => m[1]);
   const o = { checked: true };
   la('bật combo', (await bam(batTat[1], o)).gui, [['/combos/enabled', { id: 'combo_con', enabled: true }]]);
@@ -180,23 +175,10 @@ const fetch = async (url, o = {}) => {
   la('xoá combo: hỏi trước, nêu chỗ đang dùng', [hoi.gui, /2 key, 1 gói đã gắn vào key/.test(hoi.ve)], [[], true]);
   la('xoá combo: gửi sau khi xác nhận', (await lam(`callFn('${/callFn\('(cb\d+)'\)/.exec(hoi.ve)[1]}')`)).gui, [['/combos/delete', { id: 'combo_con' }]]);
 
-  const tick = h => [...h.matchAll(/<input type="checkbox"( disabled| checked) onchange="(chonNhapCombo[^"]*)"/g)];
-  const bangNhap = tick((await lam('await nhapCombo()')).ve);
-  la('nhập: combo đã có thì khoá, còn lại chọn sẵn', bangNhap.map(m => m[1].trim()), ['checked', 'checked', 'disabled']);
-  await bam(bangNhap[1][2], { checked: false });
-  la('nhập đúng các combo còn tick', (await lam('await luuNhapCombo()')).gui, [['/combos/import', { aliases: [NHAP.combos[0].alias] }]]);
-  await lam('await nhapCombo()');
-  await bam(bangNhap[0][2], { checked: false }); await bam(bangNhap[1][2], { checked: false });
-  la('không tick gì thì không gửi', (await lam('await luuNhapCombo()')).gui, []);
-  for (const [found, cau] of [[false, 'không có plugin model-router'], [true, 'chưa khai combo nào']]) {
-    TRA['/combos/import'] = { found, active: false, combos: [], notes: [] };
-    la('không có gì để nhập thì nói ra', (await lam('await nhapCombo()')).ve.includes(cau), true);
-  }
-
   /* ===== Tên lạ không thoát ra HTML hay onclick ở bất cứ chỗ nào đã vẽ ===== */
   la('chuỗi dữ liệu thoát ra ngoài', [...new Set(t.ghi.flatMap(soiHTML))].slice(0, 5), []);
 
-  if (loi.length) { console.error('tab Combo sai:\n  ' + [...new Set(loi)].slice(0, 30).join('\n  ')); process.exit(1); }
+  if (loi.length) { console.error('trang Combo sai:\n  ' + [...new Set(loi)].slice(0, 30).join('\n  ')); process.exit(1); }
   console.log('   gửi đúng thứ tự đang hiện sau 40 chuỗi thao tác ngẫu nhiên; tỷ trọng chỉ gửi khi chia lượt; không trường nguồn nào; mỗi lần mở là nháp mới; model chỉ lỗi hay đã gỡ luôn bị nêu; combo không bị gọi là miễn phí ở nơi khác; tên lạ không thoát ra HTML');
   process.exit(0);
-})().catch(e => { console.error('tab Combo sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });
+})().catch(e => { console.error('trang Combo sai: ' + (e.stack || e.message) + (loi.length ? '\n  ' + loi.join('\n  ') : '')); process.exit(1); });

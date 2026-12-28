@@ -72,7 +72,7 @@ def tep_giay_phep(cho):
 
 
 def giay_phep_ben_thu_ba(moi_truong):
-    """Gom giấy phép của Go, của mọi mô-đun thật sự nằm trong thư viện, của Lucide và của model-router."""
+    """Gom giấy phép của Go, của mọi mô-đun thật sự nằm trong thư viện, của Lucide và của phần định tuyến combo."""
     def go(*tham):
         return subprocess.run(["go", *tham], cwd=GOC, check=True, env=moi_truong,
                               stdout=subprocess.PIPE, encoding="utf-8").stdout

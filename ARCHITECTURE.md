@@ -68,7 +68,7 @@ hoặc combo khác. Không có cột hay trường nào cho nhà cung cấp.
 Máy chủ chỉ hỏi lại danh sách model của plugin khi nạp lại cấu hình. Vì vậy cổng vào và danh sách `/v1/models` đọc combo
 từ kho của plugin chứ không chờ danh sách ấy.
 
-Phần định tuyến chép có sửa từ plugin `cpa-plugin-model-router` (MIT), giấy phép ở `internal/combo/LICENSE-model-router.txt`.
+Phần định tuyến có dùng mã nguồn mở giấy phép MIT, xem tệp giấy phép trong `internal/combo`.
 
 ## Hạn giữ lịch sử: cộng dồn rồi mới xoá
 

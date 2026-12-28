@@ -35,8 +35,8 @@ async function quanTri(ngu, rong) {
   const [tep, tongQuan, locale] = NGU[ngu], c = await moCua(rong, locale), p = await moTrang(c), xau = [];
   await p.goto(GOC + 'index.html', { waitUntil: 'networkidle' });
   ok(`${ngu} ${rong}px: CPA chưa chọn tiếng thì trang quản trị theo trình duyệt`, p.url().endsWith('/' + tep), p.url());
-  for (const trang of ['dashboard', 'keys', 'users', 'packages', 'pricing', 'combo', 'apis', 'logs', 'system']) {
-    await p.evaluate(t => { priceTab = t === 'combo' ? t : 'gia'; return navigate(t === 'combo' ? 'pricing' : t); }, trang);
+  for (const trang of ['dashboard', 'keys', 'users', 'packages', 'pricing', 'combos', 'apis', 'logs', 'system']) {
+    await p.evaluate(t => navigate(t), trang);
     await p.waitForTimeout(700);
     // Số lớn như hệ chạy lâu ngày: bản sao dữ liệu nhỏ không lộ chỗ tràn.
     if (trang === 'dashboard') await p.evaluate(() => {

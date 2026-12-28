@@ -28,12 +28,11 @@ const (
 )
 
 const (
-	DefaultCooldown = 60
-	maxCooldown     = 86_400
-	maxWeight       = 1_000_000
-	maxTargets      = 100
-	maxName         = 200
-	maxNote         = 500
+	maxCooldown = 86_400
+	maxWeight   = 1_000_000
+	maxTargets  = 100
+	maxName     = 200
+	maxNote     = 500
 )
 
 // ErrInvalid báo combo khai sai; người gọi sửa được.

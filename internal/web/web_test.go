@@ -125,7 +125,7 @@ func TestTrangCoGoiApi(t *testing.T) {
 		t.Fatalf("chỉ tìm thấy %d đường dẫn API trong trang, quá ít: %v", len(paths), paths)
 	}
 	for _, must := range []string{"/stats", "/logs", "/logs/attempts", "/keys", "/users", "/pricing", "/settings",
-		"/combos", "/combos/enabled", "/combos/usage", "/combos/delete", "/combos/import"} {
+		"/combos", "/combos/enabled", "/combos/usage", "/combos/delete"} {
 		found := false
 		for _, p := range paths {
 			if p == must {

@@ -53,7 +53,7 @@ func comboApp(t *testing.T) *App {
 type comboTrangKiểm struct {
 	Combos []struct {
 		ID, Alias, Strategy string
-		Enabled, Shadowed   bool
+		Enabled             bool
 		Targets             []struct {
 			Kind, Model string
 			Weight      int64
@@ -107,10 +107,10 @@ func TestLuatTrangCombo(t *testing.T) {
 	}
 
 	for tên, body := range map[string]string{
-		"trùng tên model thật":       lưu("", "Model-A", "model-b"),
-		"đích là combo model-router": lưu("", "moi", "cu-hai"),
-		"không model nào":            lưu("", "moi"),
-		"thân hỏng":                  `{`,
+		"trùng tên model thật":      lưu("", "Model-A", "model-b"),
+		"đích là combo plugin khác": lưu("", "moi", "cu-hai"),
+		"không model nào":           lưu("", "moi"),
+		"thân hỏng":                 `{`,
 	} {
 		if out := gọi(http.StatusBadRequest, "POST", "/combos", body); out.Error == "" {
 			t.Errorf("%s: không nói lý do", tên)
@@ -119,7 +119,7 @@ func TestLuatTrangCombo(t *testing.T) {
 
 	trang := gọi(200, "POST", "/combos", lưu("", "moi", "model-a", "model-la", "model-b"))
 	id := trang.id(t, "moi")
-	if c := trang.Combos[0]; !c.Enabled || c.Shadowed || c.Targets[0].Missing || !c.Targets[1].Missing {
+	if c := trang.Combos[0]; !c.Enabled || c.Targets[0].Missing || !c.Targets[1].Missing {
 		t.Fatalf("%+v", c)
 	}
 	// Với combo, đổi thứ tự là đổi nghĩa: sổ phải nói ra trọn danh sách.
@@ -127,7 +127,7 @@ func TestLuatTrangCombo(t *testing.T) {
 	if d := sổ(); d != "combo.set POST /combos: moi: model đích model-a, model-la, model-b → model-b, model-a, model-la" {
 		t.Fatalf("sổ ghi %q", d)
 	}
-	gọi(200, "POST", "/combos", lưu("", "cha", "moi", "model-b"))
+	trang = gọi(200, "POST", "/combos", lưu("", "cha", "moi", "model-b"))
 
 	if _, err := app.DB.SQL().Exec(`UPDATE keys SET allowed_models = '["model-a","MOI"]'`); err != nil {
 		t.Fatal(err)
@@ -147,25 +147,6 @@ func TestLuatTrangCombo(t *testing.T) {
 	gọi(400, "POST", "/combos/enabled", fmt.Sprintf(`{"id":%q}`, id))
 	gọi(404, "POST", "/combos/enabled", `{"id":"khong-co","enabled":true}`)
 	gọi(404, "GET", "/combos/usage?id=khong-co", "")
-
-	// Nhập từ model-router: xem trước không ghi gì; nhập xong combo ở trạng thái tắt và trang nói
-	// model-router còn khai cùng tên.
-	_, raw = call(t, app, "GET", "/combos/import", nil)
-	var xem combo.ImportPreview
-	if err := json.Unmarshal(raw, &xem); err != nil || !xem.Active || len(xem.Combos) != 2 || len(app.Combo.Book().All()) != 2 {
-		t.Fatalf("xem trước: %s", raw)
-	}
-	gọi(400, "POST", "/combos/import", `{}`)
-	gọi(400, "POST", "/combos/import", `{"aliases":["cu-mot"]}`)
-	trang = gọi(200, "POST", "/combos/import", `{"aliases":["cu-mot","cu-hai"]}`)
-	for _, c := range trang.Combos {
-		if cũ := strings.HasPrefix(c.Alias, "cu-"); cũ != c.Shadowed || cũ && c.Enabled {
-			t.Fatalf("%+v", c)
-		}
-	}
-	if d := sổ(); d != "combo.import POST /combos/import: cu-hai, cu-mot" {
-		t.Fatalf("sổ ghi %q", d)
-	}
 
 	// Danh sách chọn model: mỗi tên một dòng, nói đúng loại; combo đã xoá mà CPA còn kể thì ẩn.
 	_, raw = call(t, app, "GET", "/cpa/models", nil)

@@ -192,67 +192,17 @@ plugins:
           models: [m9]
 `
 
-// TestLuatNhap: nhập từ model-router giữ đúng thứ tự, cách chọn, cooldown, lồng nhau; bỏ phần khoá
-// nguồn và nói ra; mọi combo tạo ở trạng thái tắt; hỏng một cái thì không tạo cái nào.
-func TestLuatNhap(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(cấuHìnhNhập), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s, _ := kho(t, đặt("da-co", Priority, "m9"))
-	xem, err := s.Preview(path)
-	if err != nil || !xem.Found || xem.Active || len(xem.Combos) != 3 || len(xem.Notes) != 1 {
-		t.Fatalf("%+v %v", xem, err)
-	}
-	if cha := xem.Combos[0]; len(cha.Notes) != 3 || cha.Exists || !xem.Combos[2].Exists {
-		t.Fatalf("ghi chú %v", cha.Notes)
-	}
-	for tên, chọn := range map[string][]string{
-		"thiếu combo con": {"cha"}, "tên lạ": {"con", "khong-co"}, "đã có": {"con", "da-co"}, "không chọn gì": nil,
-	} {
-		if _, err := s.Import(path, chọn); !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: %v", tên, err)
-		}
-	}
-	if n := len(s.Book().All()); n != 1 {
-		t.Fatalf("nhập hỏng mà đã có %d combo", n)
-	}
-	made, err := s.Import(path, []string{"cha", "con"})
-	if err != nil || len(made) != 2 {
-		t.Fatal(made, err)
-	}
-	cha, _ := s.Book().Find("cha")
-	con, _ := s.Book().Find("con")
-	if cha.Enabled || con.Enabled || cha.CooldownSeconds != 30 || con.CooldownSeconds != DefaultCooldown || con.Strategy != RoundRobin {
-		t.Fatalf("%+v\n%+v", cha, con)
-	}
-	muốn := []Target{{Kind: KindModel, Model: "m1", Weight: 1}, {Kind: KindCombo, Model: "con", Weight: 1, child: con.ID}, {Kind: KindModel, Model: "m2", Weight: 2}}
-	if !reflect.DeepEqual(cha.Targets, muốn) || con.Targets[0].Weight != 4 {
-		t.Fatalf("%+v", cha.Targets)
-	}
-	if s.Owns("cha") || s.Targets("cha") != nil {
-		t.Fatal("combo vừa nhập đang tắt mà đã nhận tên gọi")
-	}
-	if _, err := s.Preview(filepath.Join(t.TempDir(), "khong-co.yaml")); !errors.Is(err, ErrNoRouter) {
-		t.Fatalf("thiếu tệp: %v", err)
-	}
-}
-
-// TestLuatDocModelRouter: hai cách đọc cùng một khối cấu hình phải nói cùng một điều về việc combo
-// trỏ tới những model nào.
-func TestLuatDocModelRouter(t *testing.T) {
+// TestLuatDocPluginKhac: combo của plugin định tuyến chạy cạnh MKP được trải ra đủ model, đúng thứ tự,
+// không lặp, kể cả nhóm lồng nhau và cách khai cũ.
+func TestLuatDocPluginKhac(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(strings.Replace(cấuHìnhNhập, "enabled: false", "enabled: true", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := NewRouter(func() string { return path })
-	s, _ := kho(t)
-	if _, err := s.Import(path, []string{"cha", "con", "da-co"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range s.Book().All() {
-		if got, muốn := r.Targets(c.Alias), s.Book().Leaves(c); !reflect.DeepEqual(got, muốn) {
-			t.Errorf("%s: đọc cấu hình ra %v, nhập ra %v", c.Alias, got, muốn)
+	for tên, muốn := range map[string][]string{"cha": {"m1", "m3", "m2"}, "con": {"m3", "m1"}, "da-co": {"m9"}, "khong-co": nil} {
+		if got := r.Targets(tên); !reflect.DeepEqual(got, muốn) {
+			t.Errorf("%s: đọc ra %v, muốn %v", tên, got, muốn)
 		}
 	}
 }

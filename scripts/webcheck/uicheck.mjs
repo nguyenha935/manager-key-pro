@@ -3538,7 +3538,7 @@ if (dsKhoang.length < 2) {
 }
 
 // ---------------------------------------------- vòng tỷ trọng
-/* Học từ vòng "Provider model share" của Model Router. Bản trước là một vòng
+/* Bản trước là một vòng
  * tĩnh: trỏ vào không có gì, không thẻ nổi, không nói được hàng nào bao nhiêu
  * lượt, và không phép kiểm nào hỏi tới nó. Mỗi hàng dưới đây là một điều vòng
  * hứa. Chọn khoảng 30 ngày để có đủ hàng cho mục "Khác". */
@@ -3698,9 +3698,9 @@ if (!coVong) {
   await cc.close();
 }
 
-/* ================= TAB COMBO ================= */
+/* ================= TRANG COMBO ================= */
 {
-  const moCombo = async () => { await page.evaluate(() => { priceTab = 'combo'; return navigate('pricing'); }); await page.waitForSelector('#combo-trang'); };
+  const moCombo = async () => { await page.evaluate(() => navigate('combos')); await page.waitForSelector('#combo-trang'); };
   const hop = page.locator('.overlay .dialog').last();
   const nut = chu => hop.locator('button', { hasText: new RegExp('^' + chu + '$') });
   const dichTrongHop = () => page.evaluate(() => [...document.querySelectorAll('#cb-dich tbody tr td:nth-child(2) .mono')].map(e => e.textContent));
@@ -3711,7 +3711,7 @@ if (!coVong) {
   const go = async ten => { await page.fill('#cb-tim', ten); await page.press('#cb-tim', 'Enter'); };
   await page.setViewportSize({ width: 1600, height: 1100 });
   await moCombo();
-  await page.locator('#combo-trang button', { hasText: 'Tạo combo' }).click();
+  await page.locator('.masthead button', { hasText: 'Tạo combo' }).click();
   await page.waitForSelector('#cb-ten');
   await page.fill('#cb-ten', 'thu-combo-con');
   for (const m of ['thu-model-a', 'thu-model-b', 'thu-model-c']) await go(m);
@@ -3728,7 +3728,7 @@ if (!coVong) {
   const con = await hangCua('thu-combo-con');
   ok('tạo combo: bảng hiện đúng thứ tự và tỷ trọng, đang bật', !!con && con.bat && con.dich.join() === 'thu-model-a ×3,thu-model-c ×1,thu-model-b ×1', JSON.stringify(con));
 
-  await page.locator('#combo-trang button', { hasText: 'Tạo combo' }).click();
+  await page.locator('.masthead button', { hasText: 'Tạo combo' }).click();
   await page.waitForSelector('#cb-ten');
   ok('mở hộp lần nữa là hộp trống', (await dichTrongHop()).length === 0 && await page.inputValue('#cb-ten') === '');
   await page.fill('#cb-ten', 'thu-combo-cha');
@@ -3770,7 +3770,7 @@ if (!coVong) {
       bang: Math.max(...[...document.querySelectorAll('#combo-trang .tbl')].map(t => t.scrollWidth - t.clientWidth)),
       hong: [...document.querySelectorAll('.cb-dich li.hong')].filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length,
     }));
-    ok(`${rong}px: tab Combo không tràn ngang, dòng đỏ nằm trọn trong màn hình`, kho.trang <= 2 && kho.bang <= 1 && kho.hong === 0, JSON.stringify(kho));
+    ok(`${rong}px: trang Combo không tràn ngang, dòng đỏ nằm trọn trong màn hình`, kho.trang <= 2 && kho.bang <= 1 && kho.hong === 0, JSON.stringify(kho));
     if (kho.trang > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
     await page.screenshot({ path: `${OUT}/00l-combo-${rong}.png`, fullPage: true });
     await hangCon.locator('button', { hasText: 'Sửa' }).click();
@@ -3786,22 +3786,6 @@ if (!coVong) {
     await page.evaluate(() => closeAllDialogs());
   }
   await page.unroute('**/manager-key-pro/combos');
-
-  /* Hộp nhập: danh sách dựng sẵn, vì config.yaml mẫu không khai model-router. */
-  await page.route('**/combos/import', r => r.fulfill({ json: { found: true, active: true, notes: [], combos: [
-    { alias: 'thu-nhap-a', strategy: 'priority', cooldown_seconds: 60, exists: false, notes: ['bỏ phần khoá nguồn x ở thu-model-a'], targets: [{ kind: 'model', model: 'thu-model-a', weight: 1 }, { kind: 'model', model: 'thu-model-ten-rat-dai-khong-co-cho-ngat-de-soi-tran-ngang', weight: 1 }] },
-    { alias: 'thu-combo-cha', strategy: 'priority', cooldown_seconds: 60, exists: true, notes: [], targets: [{ kind: 'combo', model: 'thu-combo-con', weight: 1 }] }] } }));
-  await page.evaluate(() => nhapCombo());
-  await page.waitForSelector('.overlay .cb-nhap');
-  const nhap = await page.evaluate(() => {
-    const o = [...document.querySelectorAll('.overlay')].pop();
-    return { tran: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, o.scrollWidth - o.clientWidth),
-      o: [...o.querySelectorAll('.cb-nhap input')].map(i => [i.checked, i.disabled]), noi: /ở trạng thái TẮT/.test(o.innerText) && /không ghi vào config\.yaml/.test(o.innerText) };
-  });
-  ok('430px: hộp nhập không tràn, combo đã có thì khoá, nói rõ là nhập ở trạng thái tắt', nhap.tran <= 2 && nhap.noi && JSON.stringify(nhap.o) === '[[true,false],[false,true]]', JSON.stringify(nhap));
-  await page.screenshot({ path: `${OUT}/00n-combo-nhap-430.png`, fullPage: true });
-  await page.evaluate(() => closeAllDialogs());
-  await page.unroute('**/combos/import');
 
   await page.setViewportSize({ width: 1600, height: 1100 });
   await page.evaluate(() => { priceTab = 'gia'; priceFilter = { q: 'thu-combo', origin: '', provider: '' }; return navigate('pricing'); });

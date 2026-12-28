@@ -7,16 +7,13 @@
 - **Combo**: một tên gọi trỏ tới nhiều model xếp thứ tự. Model đầu lỗi hay hết lượt thì chuyển sang model kế, model vừa
   lỗi được cooldown. Chọn theo thứ tự hoặc chia lượt theo tỷ trọng, và combo chứa được combo khác. Danh sách chỉ có tên
   model phẳng: nguồn nào phục vụ là việc của CPA.
-- Tab Combo ở trang Bảng giá nói từng model đang chạy hay đang cooldown, số lượt được và hỏng trong 7 ngày, và lỗi gần nhất.
-- **Nhập combo từ plugin Model Router**, có xem trước. Combo nhập vào ở trạng thái tắt; bật cái nào thì MKP phục vụ cái
-  ấy, tắt đi thì Model Router nhận lại ngay. MKP không ghi vào cấu hình của CPA.
+- Trang Combo nói từng model đang chạy hay đang cooldown, số lượt được và hỏng trong 7 ngày, và lỗi gần nhất.
 
 ### Đổi
 
 - Giới hạn của key và gói (nhà cung cấp, credential, trần trên nguồn) áp cho cả lượt gọi combo của MKP. Model bị chặn thì
   chuyển sang model kế, không tính là lỗi của model.
 - Combo của MKP không còn hiện là «miễn phí, chưa có giá»: tiền tính theo model đã phục vụ.
-- MKP chạy cùng plugin Model Router đọc được cả nhóm lồng nhau, nên combo chỉ gồm nhóm cũng được giữ chỗ như mọi combo.
 
 ### Sửa
 
