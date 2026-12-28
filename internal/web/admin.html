@@ -65,7 +65,7 @@ window.addEventListener('storage', e => { if (e.key === 'cli-proxy-language') th
 .cb-keo{border:0;background:none;color:var(--text-tertiary);padding:7px 9px;cursor:grab;touch-action:none;letter-spacing:-2px}
 .cb-tim{margin-top:8px}
 #cb-them{display:none;max-height:210px;overflow:auto;margin-top:6px;border:1px solid var(--line);border-radius:9px}
-.cb-tim:focus-within #cb-them:not(:empty){display:block}
+.cb-tim.mo #cb-them:not(:empty){display:block}
 #cb-them button{display:flex;justify-content:space-between;gap:10px;width:100%;padding:9px 12px;border:0;background:none;color:inherit;text-align:left;font-size:12.5px;cursor:pointer;overflow-wrap:anywhere}
 #cb-them button:hover,#cb-them button:focus-visible{background:var(--line)}
 #cb-them small{color:var(--text-tertiary);white-space:nowrap}
@@ -4079,10 +4079,12 @@ async function moCombo(id){
   showDialog({ head: d.id ? 'Sửa combo' : 'Tạo combo', width: 560,
     body: ctl('Tên gọi', inp('cb-ten', d.alias, 'Ví dụ: tro-ly', 'text', d.id ? 'readonly' : 'spellcheck="false" autocomplete="off"'))+(d.id ? '' : '<span class="help">Khách gọi đúng tên này. Không đổi được sau khi tạo.</span>')
       + '<div class="cb-chon">'+ctl('Model, thử từ trên xuống', '<div id="cb-dich"></div>')
-      + '<div class="cb-tim"><input type="search" id="cb-tim" placeholder="Tìm model để thêm" spellcheck="false" autocomplete="off" oninput="timCombo(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();themDauCombo()}"><div id="cb-them"></div></div></div>',
+      + '<div class="cb-tim"><input type="search" id="cb-tim" placeholder="Tìm model để thêm" spellcheck="false" autocomplete="off" onfocus="this.parentNode.classList.add(\'mo\')" oninput="timCombo(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();themDauCombo()}"><div id="cb-them"></div></div></div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'luuCombo()') });
   veCombo();
 }
+/* Danh sách để thêm đã mở thì mở tới khi đóng hộp: gập lại lúc rời ô tìm là nút Lưu nhảy chỗ ngay dưới con trỏ,
+ * và cú bấm ấy mất. */
 function veCombo(){
   const d = _combo, put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
   put('cb-dich', d.models.map((m, i) => '<div class="cb-dong"><button type="button" class="cb-keo" aria-label="Đổi thứ tự" title="Kéo để đổi thứ tự, hoặc bấm phím lên xuống" onpointerdown="keoCombo(event,'+i+')" onkeydown="phimCombo(event,'+i+')">⋮⋮</button>'
