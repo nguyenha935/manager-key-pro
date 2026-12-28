@@ -6,12 +6,8 @@
 
 - **Combo**: một tên gọi trỏ tới nhiều model xếp thứ tự. Khách gọi tên ấy, MKP thử model đầu, lỗi thì sang model kế cho
   tới khi có model trả lời. Tạo ở trang Combo, chỉ cần tên và danh sách model; nguồn nào phục vụ là việc của CPA.
-
-### Đổi
-
-- Giới hạn của key và gói (nhà cung cấp, credential, trần trên nguồn) áp cho cả lượt gọi combo của MKP. Model bị chặn thì
-  chuyển sang model kế, không tính là lỗi của model.
-- Combo của MKP không còn hiện là «miễn phí, chưa có giá»: tiền tính theo model đã phục vụ.
+- Tiền của combo tính theo model đã trả lời, một lần cho mỗi lượt gọi. Giới hạn của key và gói (nhà cung cấp, credential,
+  trần trên nguồn) áp cho từng model bên trong; model bị chặn thì chuyển sang model kế.
 
 ### Sửa
 
