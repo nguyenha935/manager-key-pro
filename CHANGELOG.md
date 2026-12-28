@@ -4,10 +4,8 @@
 
 ### Thêm
 
-- **Combo**: một tên gọi trỏ tới nhiều model xếp thứ tự. Model đầu lỗi hay hết lượt thì chuyển sang model kế, model vừa
-  lỗi được cooldown. Chọn theo thứ tự hoặc chia lượt theo tỷ trọng, và combo chứa được combo khác. Danh sách chỉ có tên
-  model phẳng: nguồn nào phục vụ là việc của CPA.
-- Trang Combo nói từng model đang chạy hay đang cooldown, số lượt được và hỏng trong 7 ngày, và lỗi gần nhất.
+- **Combo**: một tên gọi trỏ tới nhiều model xếp thứ tự. Khách gọi tên ấy, MKP thử model đầu, lỗi thì sang model kế cho
+  tới khi có model trả lời. Tạo ở trang Combo, chỉ cần tên và danh sách model; nguồn nào phục vụ là việc của CPA.
 
 ### Đổi
 

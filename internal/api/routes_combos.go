@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/catalog"
 	"github.com/nguyenha935/manager-key-pro/internal/combo"
@@ -24,24 +23,16 @@ func comboRoutes(app *App) []Route {
 	}
 }
 
-// comboDays là số ngày số lượt trên trang Combo cộng lại, kể cả hôm nay.
-const comboDays = 7
-
 // Hai chủ của tên combo trong danh sách model của CPA: MKP và plugin định tuyến chạy cạnh nó.
 const (
 	ownerSelf   = "manager-key-pro"
 	ownerRouter = "model-router"
 )
 
-type comboTargetView struct {
-	combo.TargetView
-	// Missing nói CPA không phục vụ model này nữa, nên nó luôn hỏng.
-	Missing bool `json:"missing"`
-}
-
 type comboView struct {
-	combo.View
-	Targets []comboTargetView `json:"targets"`
+	*combo.Combo
+	// Missing là những model CPA không còn phục vụ, nên gọi tới là hỏng.
+	Missing []string `json:"missing"`
 }
 
 func (a *App) combos() (*combo.Store, error) {
@@ -56,10 +47,6 @@ func combosList(a *App, _ *Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	views, err := kho.Views(store.Now() - (comboDays-1)*24*time.Hour.Milliseconds())
-	if err != nil {
-		return nil, err
-	}
 	models, err := catalog.ServedModels(a.DB)
 	if err != nil {
 		return nil, err
@@ -68,16 +55,17 @@ func combosList(a *App, _ *Ctx) (any, error) {
 	for _, m := range models {
 		served[strings.ToLower(strings.TrimSpace(m.Model))] = true
 	}
-	out := make([]comboView, 0, len(views))
-	for _, v := range views {
-		row := comboView{View: v, Targets: []comboTargetView{}}
-		for _, t := range v.Targets {
-			missing := t.Kind == combo.KindModel && len(served) > 0 && !served[strings.ToLower(combo.BaseName(t.Model))]
-			row.Targets = append(row.Targets, comboTargetView{TargetView: t, Missing: missing})
+	out := []comboView{}
+	for _, c := range kho.Book().All() {
+		row := comboView{Combo: c, Missing: []string{}}
+		for _, m := range c.Models {
+			if len(served) > 0 && !served[strings.ToLower(combo.BaseName(m))] {
+				row.Missing = append(row.Missing, m)
+			}
 		}
 		out = append(out, row)
 	}
-	return map[string]any{"combos": out, "days": comboDays}, nil
+	return map[string]any{"combos": out}, nil
 }
 
 func combosSave(a *App, c *Ctx) (any, error) {
@@ -109,10 +97,9 @@ func (a *App) canhTênCombo(in combo.Combo) error {
 			return err
 		}
 	}
-	for _, t := range in.Targets {
-		if _, ok := a.Combo.Book().Find(t.Model); !ok && len(a.Router.Targets(t.Model)) > 0 {
-			return fmt.Errorf("%w: %s là combo của plugin khác, không lồng vào combo của MKP được",
-				errBadRequest, t.Model)
+	for _, m := range in.Models {
+		if len(a.Router.Targets(combo.BaseName(m))) > 0 {
+			return fmt.Errorf("%w: %s là combo của plugin khác; combo chỉ chứa model", errBadRequest, m)
 		}
 	}
 	return nil
@@ -161,37 +148,15 @@ func comboCũ(kho *combo.Store, id string) combo.Combo {
 	return combo.Combo{}
 }
 
-// đíchSổ viết các đích theo ĐÚNG thứ tự: với combo, đổi thứ tự là đổi nghĩa.
-func đíchSổ(c combo.Combo) string {
-	tên := make([]string, 0, len(c.Targets))
-	for _, t := range c.Targets {
-		m := t.Model
-		if c.Strategy == combo.RoundRobin {
-			m += " ×" + strconv.FormatInt(t.Weight, 10)
-		}
-		tên = append(tên, m)
-	}
-	return strings.Join(tên, ", ")
-}
-
 func đổiCombo(cũ, mới combo.Combo) string {
-	giây := func(c combo.Combo) string {
-		if c.CooldownSeconds == 0 {
-			return ""
-		}
-		return sốSổ(float64(c.CooldownSeconds)) + " giây"
-	}
 	var đổi sổĐổi
 	// Không cắt như các ô khác: model bị giấu có thể chính là model vừa đổi chỗ.
-	if a, b := đíchSổ(cũ), đíchSổ(mới); a != b {
+	if a, b := strings.Join(cũ.Models, ", "), strings.Join(mới.Models, ", "); a != b {
 		đổi = append(đổi, "model đích "+cmp.Or(a, auditText(""))+" → "+b)
 	}
-	đổi.ô("cách chọn", chữSổ(cũ.Strategy), chữSổ(mới.Strategy))
-	đổi.ô("cooldown", giây(cũ), giây(mới))
 	if cũ.ID != "" {
 		đổi.ô("trạng thái", bậtTắt(cũ.Enabled), bậtTắt(mới.Enabled))
 	}
-	đổi.ô("ghi chú", cũ.Description, mới.Description)
 	return đổi.String()
 }
 
@@ -241,7 +206,7 @@ func combosUsage(a *App, c *Ctx) (any, error) {
 		return nil, store.ErrNotFound
 	}
 	nêuTên := strconv.Quote(strings.ToLower(old.Alias))
-	out := map[string]any{"alias": old.Alias, "parents": kho.Book().Parents(id)}
+	out := map[string]any{"alias": old.Alias}
 	for tên, truyVấn := range map[string]string{
 		"keys": `SELECT COUNT(*) FROM keys WHERE instr(lower(allowed_models), ?1) > 0`,
 		"packages": `SELECT COUNT(DISTINCT p.id) FROM packages p LEFT JOIN package_windows w ON w.package_id = p.id
@@ -269,8 +234,8 @@ func combosDelete(a *App, c *Ctx) (any, error) {
 	}
 	gone, err := kho.Delete(id)
 	if err != nil {
-		return nil, lỗiLưuCombo(err)
+		return nil, err
 	}
-	c.auditDetail = gone.Alias + ": " + đíchSổ(*gone)
+	c.auditDetail = gone.Alias + ": " + strings.Join(gone.Models, ", ")
 	return combosList(a, c)
 }

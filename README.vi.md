@@ -69,8 +69,7 @@ Token vào, đọc cache, ghi cache và token ra có đơn giá riêng. Mở m�
 Đặt một tên như `tro-ly`, xếp các model theo thứ tự. Model đầu lỗi hay hết lượt thì khách vẫn được trả lời bằng model kế, không phải đổi gì ở phía họ.
 
 - **Chỉ có tên model.** Nguồn nào phục vụ là việc của CPA, như khi gọi thẳng.
-- **Theo thứ tự hoặc chia lượt.** Chia theo tỷ trọng, và combo chứa được combo khác.
-- **Thấy ngay model hỏng.** Trang Combo hiện số lượt được, lượt hỏng, cooldown và lỗi gần nhất của từng model.
+- **Chỉ cần một tên và một danh sách.** Kéo để đổi thứ tự, bật tắt bằng một công tắc.
 - **Tiền theo model đã trả lời.** Lần thử hỏng không thu.
 
 ## Bốn loại API mà CPA chưa có

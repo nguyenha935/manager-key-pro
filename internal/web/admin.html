@@ -48,23 +48,28 @@ window.addEventListener('storage', e => { if (e.key === 'cli-proxy-language') th
 .krow-act{display:inline-flex;gap:8px;align-items:center;justify-content:flex-end;white-space:nowrap}
 .krow input,.hrow input{min-width:0}
 .cluster-btn{margin-top:4px;font-size:11.5px;padding:2px 8px}
-.cb-ten{display:flex;flex-direction:column;align-items:flex-start;gap:3px;max-width:240px;line-height:1.3;overflow-wrap:anywhere}
-.cb-ten b{font-weight:650}
-.cb-ten small{color:var(--text-tertiary);font-size:11px}
-.cb-ten small.warn{color:var(--warn)}
-.cb-dich{list-style:none;margin:0;padding:0;display:grid;gap:3px}
-.cb-dich li{display:grid;grid-template-columns:18px minmax(0,1fr) auto minmax(104px,auto);gap:2px 10px;align-items:center;padding:3px 8px;border-radius:7px;font-size:12.5px}
-.cb-dich li.hong{background:var(--bad-soft);box-shadow:inset 3px 0 0 var(--bad)}
-.cb-dich li.hong .pill.bad{background:var(--bad);color:var(--paper)}
-.cb-dich .ten{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center;min-width:0;overflow-wrap:anywhere}
-.cb-dich .tt{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
-.cb-dich .dem{text-align:right;font-size:11.5px;color:var(--text-secondary);white-space:nowrap}
-.cb-loi{grid-column:2/-1;color:var(--bad);font-size:11.5px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.tree-c.cb-hang{grid-template-columns:minmax(0,1fr) auto auto;padding-left:12px}
-.tree-c.cb-hang .who{min-width:0;overflow-wrap:anywhere}
-.tree-c.cb-hang .who small{font-family:var(--font-body);line-height:1.45}
-@media (max-width:900px){.cb-bang{overflow:visible}.cb-bang thead{display:none}.cb-bang table,.cb-bang tbody{display:block}.cb-bang tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px 10px;align-items:center;padding:12px;border-bottom:1px solid var(--line)}.cb-bang tr:last-child{border-bottom:0}.cb-bang td{border:0;padding:0}.cb-bang td.cb-o-dich{grid-column:1/-1;grid-row:2}.cb-bang td.cb-o-cach{grid-column:1/-1;grid-row:3}.cb-dich li{grid-template-columns:18px minmax(0,1fr) auto;padding:5px 8px}.cb-dich .dem{grid-column:2/-1;text-align:left}#combo-trang .section-head{flex-wrap:wrap}}
-@media (max-width:640px){.cb-truong>.f6{grid-column:1/-1}.cb-chon th,.cb-chon td{padding:8px 6px}.cb-chon td:first-child{padding-left:12px}}
+.cb-bang{display:grid;grid-template-columns:auto fit-content(320px) minmax(0,1fr) auto;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm)}
+.cb-bang .empty{grid-column:1/-1}
+.cb-hang{display:grid;grid-column:1/-1;grid-template-columns:subgrid;gap:6px 18px;align-items:center;padding:12px 15px}
+.cb-hang+.cb-hang{border-top:1px solid var(--line)}
+.cb-ten{font-size:13px;overflow-wrap:anywhere}
+.cb-day{display:flex;flex-wrap:wrap;gap:4px 0;font-size:12.5px;color:var(--text-secondary)}
+.cb-day .cb-m+.cb-m::before{content:"→";margin:0 9px;color:var(--text-tertiary)}
+.cb-m{overflow-wrap:anywhere}.cb-m i{font-style:normal}
+.cb-m.mat i{color:var(--bad);text-decoration:line-through}
+.cb-chon{margin-top:16px}
+#cb-dich{border:1px solid var(--line);border-radius:9px}
+.cb-dong{display:grid;grid-template-columns:auto 20px minmax(0,1fr) auto;gap:8px;align-items:center;padding:7px 10px 7px 4px;background:var(--paper);border-radius:9px;font-size:13px}
+.cb-dong+.cb-dong{border-top:1px solid var(--line);border-radius:0 0 9px 9px}
+.cb-dong.dang-keo{position:relative;z-index:1;box-shadow:var(--shadow);border-radius:9px}
+.cb-keo{border:0;background:none;color:var(--text-tertiary);padding:7px 9px;cursor:grab;touch-action:none;letter-spacing:-2px}
+.cb-tim{margin-top:8px}
+#cb-them{display:none;max-height:210px;overflow:auto;margin-top:6px;border:1px solid var(--line);border-radius:9px}
+.cb-tim:focus-within #cb-them:not(:empty){display:block}
+#cb-them button{display:flex;justify-content:space-between;gap:10px;width:100%;padding:9px 12px;border:0;background:none;color:inherit;text-align:left;font-size:12.5px;cursor:pointer;overflow-wrap:anywhere}
+#cb-them button:hover,#cb-them button:focus-visible{background:var(--line)}
+#cb-them small{color:var(--text-tertiary);white-space:nowrap}
+@media (max-width:900px){.cb-bang{grid-template-columns:auto minmax(0,1fr) auto}.cb-day{grid-column:1/-1;grid-row:2}}
 .xp-sub-row td{background:var(--surface-2,rgba(0,0,0,.02));font-size:12px}
 @media (max-width:640px){.krow-head,.hrow-head{display:none}.krow,.hrow{grid-template-columns:minmax(0,1fr);padding:8px;border:1px solid var(--line);border-radius:8px}.krow-act{justify-content:space-between}.tree-p{flex-wrap:wrap}}
 </style>
@@ -4038,131 +4043,97 @@ async function sysPaths(){
 }
 
 /* ===== Combo ===== */
-const COMBO_CACH = [['priority','Theo thứ tự'],['round-robin','Chia lượt']];
-const comboLuot = Shared.moiNhat();
-let _combos = [], _comboDays = 7, _comboHTML = '';
-let _combo = null;      // nháp của hộp tạo, sửa đang mở
-const cachCombo = c => (COMBO_CACH.find(([v]) => v === c.strategy) || ['', c.strategy])[1];
+let _combos = [];
+let _combo = null;   // nháp của hộp tạo, sửa đang mở
 const trungTen = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 async function renderCombos(){
-  const r = await apiGet('/combos');
-  onRendered(() => liveEvery(5000, async () => { const con = comboLuot.theo(), moi = await apiGet('/combos'); if (con()) nhanCombo(moi); }));
-  _combos = r.combos || []; _comboDays = r.days;
-  _comboHTML = bangCombo();
-  return masthead('Model', 'Combo', 'Một tên gọi trỏ tới nhiều model xếp thứ tự: model đầu lỗi thì chuyển sang model kế.',
-      btn('Tạo combo', 'primary', 'plus', 'moCombo(\'\')'))
-    + '<div id="combo-trang">'+_comboHTML+'</div>';
+  _combos = (await apiGet('/combos')).combos || [];
+  return masthead('Model', 'Combo', 'Gọi một tên, MKP thử lần lượt các model từ trái sang phải.', btn('Tạo combo', 'primary', 'plus', 'moCombo(\'\')'))
+    + '<div id="combo-trang">'+bangCombo()+'</div>';
 }
-/* nhanCombo nhận danh sách mới, từ nhịp live hay từ câu trả lời của một lệnh ghi. */
+/* nhanCombo vẽ lại từ câu trả lời của một lệnh ghi. */
 function nhanCombo(r){
-  comboLuot();
-  _combos = r.combos || []; _comboDays = r.days;
-  const el = document.getElementById('combo-trang'), html = bangCombo();
-  if (el && html !== _comboHTML) el.innerHTML = html;
-  _comboHTML = html;
+  _combos = r.combos || [];
+  const el = document.getElementById('combo-trang');
+  if (el) el.innerHTML = bangCombo();
 }
 function bangCombo(){
-  return table(['Đang bật', 'Tên gọi', 'Model', 'Cách chọn · Cooldown', {c:'r', l:''}], _combos.map(hangCombo), 'Chưa có combo nào', 'cb-bang')
-    + '<p class="help">Số lượt được và lỗi tính trong '+fmtInt(_comboDays)+' ngày gần nhất.</p>';
+  if (!_combos.length) return '<div class="cb-bang"><p class="empty">Chưa có combo nào</p></div>';
+  return '<div class="cb-bang">'+_combos.map((c, i) => '<div class="cb-hang">'+toggle('cb-on-'+i, c.enabled, 'batCombo('+jsArg(c.id)+',this)')
+      + '<b class="mono cb-ten">'+esc(c.alias)+'</b>'
+      + '<span class="mono cb-day">'+c.models.map(m => tenModelCombo(m, (c.missing||[]).includes(m))).join('')+'</span>'
+      + '<span class="row-actions">'+btn('Sửa', 'sm', '', 'moCombo('+jsArg(c.id)+')')+btn('Xoá', 'sm', '', 'xoaCombo('+jsArg(c.id)+')')+'</span></div>').join('')+'</div>'
+    + (_combos.some(c => (c.missing||[]).length) ? '<p class="help">Model gạch đỏ là model CPA không còn phục vụ.</p>' : '');
 }
-function hangCombo(c, i){
-  const cha = c.parents || [];
-  return tr([
-    td(toggle('cb-on-'+i, c.enabled, 'batCombo('+jsArg(c.id)+',this)')),
-    td('<div class="cb-ten"><b class="mono">'+esc(c.alias)+'</b>'+(c.description ? '<small>'+esc(c.description)+'</small>' : '')
-      + (cha.length ? '<small>Nằm trong '+esc(cha.join(', '))+'</small>' : '')+'</div>', 'wrap'),
-    td('<ol class="cb-dich">'+(c.targets||[]).map((t, k) => dichCombo(t, k, c)).join('')+'</ol>', 'wrap cb-o-dich'),
-    td(two(cachCombo(c), 'Cooldown '+fmtInt(c.cooldown_seconds)+' giây'), 'cb-o-cach'),
-    td('<div class="row-actions">'+btn('Sửa', 'sm', '', 'moCombo('+jsArg(c.id)+')')+ibtn('trash', 'xoaCombo('+jsArg(c.id)+')', 'sm', 'Xoá')+'</div>', 'r'),
-  ]);
-}
-/* Combo đang tắt mà nằm trong một combo đang chạy thì các model của nó vẫn chạy. */
-const comboChay = c => c.enabled || (c.parents||[]).some(p => comboChay(_combos.find(x => x.alias === p) || {}));
-function dichCombo(t, i, c){
-  const con = t.kind === 'combo', chiLoi = t.failed > 0 && !t.ok;
-  const loi = t.failed > 0 ? 'Lỗi gần nhất '+[t.last_status, fmtFull(t.last_error_at), t.last_error].filter(Boolean).join(' · ') : '';
-  const nhan = [
-    t.missing ? pill('CPA không còn phục vụ', 'bad') : '',
-    chiLoi ? pill('Chỉ lỗi', 'bad') : '',
-    t.cooling_seconds > 0 ? pill('Cooldown còn '+fmtInt(t.cooling_seconds)+' giây', 'warn') : '',
-  ].filter(Boolean).join('') || (comboChay(c) ? pill('Đang chạy', 'ok') : '');
-  return '<li'+(t.missing || chiLoi ? ' class="hong"' : '')+'><span class="mono muted">'+(i+1)+'</span>'
-    + '<span class="ten"><span class="mono">'+esc(t.model)+'</span>'+(con ? pill('Combo', 'info') : '')+(c.strategy === 'round-robin' ? '<span class="mono muted" title="Tỷ trọng">×'+fmtInt(t.weight)+'</span>' : '')+'</span>'
-    + (con ? '' : '<span class="tt">'+nhan+'</span><span class="dem"'+(loi ? ' title="'+esc(loi)+'"' : '')+'>'+(t.ok || t.failed ? fmtInt(t.ok)+' được · '+fmtInt(t.failed)+' lỗi' : 'Chưa có lượt')+'</span>')
-    + (chiLoi ? '<div class="cb-loi" title="'+esc(loi)+'"><b>'+(t.last_status || 'Lỗi')+'</b> · <span class="ta-ago" data-ts="'+Number(t.last_error_at)+'">'+timeAgoText(t.last_error_at)+'</span> · '+esc(t.last_error || '-')+'</div>' : '')+'</li>';
-}
+const tenModelCombo = (m, mat) => '<span class="cb-m'+(mat ? ' mat" title="CPA không còn phục vụ' : '')+'"><i>'+esc(m)+'</i></span>';
 async function batCombo(id, o){
   try { nhanCombo(await apiPost('/combos/enabled', {id, enabled: o.checked})); } catch(e){ o.checked = !o.checked; fail(e); }
 }
 
 async function moCombo(id){
-  const c = _combos.find(x => x.id === id) || {alias: '', strategy: 'priority', cooldown_seconds: 60, enabled: true, description: '', targets: []};
-  const d = _combo = {id: c.id, alias: c.alias, strategy: c.strategy, enabled: c.enabled, tim: '', models: [], targets: c.targets.map(t => ({model: t.model, weight: t.weight}))};
+  const c = _combos.find(x => x.id === id) || {alias: '', enabled: true, models: []};
+  const d = _combo = {id: c.id, alias: c.alias, enabled: c.enabled, tim: '', cpa: [], models: c.models.slice()};
   const ds = await apiGet('/cpa/models').catch(e => { fail(e); return {}; });
   if (_combo !== d) return;
-  d.models = (ds.models || []).filter(m => m.Kind !== 'plugin' && !(d.id && trungTen(m.Model, d.alias)));
-  showDialog({ head: d.id ? 'Sửa combo' : 'Tạo combo', width: 720,
-    body: '<div class="field-grid cb-truong"><div class="f6">'+ctl('Tên gọi', inp('cb-ten', d.alias, 'Ví dụ: code-nhanh', 'text', d.id ? 'readonly' : 'spellcheck="false" autocomplete="off"'))+(d.id ? '' : '<span class="help">Khách gọi đúng tên này. Không đổi được sau khi tạo.</span>')+'</div>'
-      + '<div class="f6">'+ctl('Cooldown (giây)', inp('cb-cd', c.cooldown_seconds, '', 'number', 'min="1" max="86400" step="1"'))+'<span class="help">Model vừa lỗi bị bỏ qua chừng này giây.</span></div>'
-      + '<div class="f6">'+ctl('Cách chọn', '<div id="cb-cach"></div>')+'</div>'
-      + '<div class="f6">'+ctl('Ghi chú', inp('cb-note', c.description))+'</div></div>'
-      + '<div id="cb-dich"></div>'
-      + '<div class="tree"><div class="tree-head"><input type="search" id="cb-tim" placeholder="Tìm model, hoặc gõ tên rồi Enter để thêm" oninput="timCombo(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();themCombo(this.value)}"></div><div class="tree-body" id="cb-them"></div></div>',
+  d.cpa = (ds.models || []).filter(m => !m.Kind).map(m => m.Model);
+  showDialog({ head: d.id ? 'Sửa combo' : 'Tạo combo', width: 560,
+    body: ctl('Tên gọi', inp('cb-ten', d.alias, 'Ví dụ: tro-ly', 'text', d.id ? 'readonly' : 'spellcheck="false" autocomplete="off"'))+(d.id ? '' : '<span class="help">Khách gọi đúng tên này. Không đổi được sau khi tạo.</span>')
+      + '<div class="cb-chon">'+ctl('Model, thử từ trên xuống', '<div id="cb-dich"></div>')
+      + '<div class="cb-tim"><input type="search" id="cb-tim" placeholder="Tìm model để thêm" spellcheck="false" autocomplete="off" oninput="timCombo(this.value)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();themDauCombo()}"><div id="cb-them"></div></div></div>',
     actions: btn('Huỷ', '', '', 'closeDialog()') + btn('Lưu', 'primary', '', 'luuCombo()') });
   veCombo();
 }
 function veCombo(){
-  const d = _combo, chia = d.strategy === 'round-robin', n = d.targets.length;
-  const put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
-  put('cb-cach', seg(COMBO_CACH, d.strategy, 'datCachCombo')+'<span class="help">'+(chia ? 'Chia lượt theo tỷ trọng; model lỗi thì chuyển sang model khác.' : 'Luôn gọi model đầu; model lỗi thì chuyển sang model kế.')+'</span>');
-  put('cb-dich', table([{l:'', w:'30px'}, 'Model'].concat(chia ? ['Tỷ trọng'] : [], {c:'r', l:''}), d.targets.map((t, i) => tr([
-    td('<span class="mono muted">'+(i+1)+'</span>'),
-    td('<span class="mono" style="overflow-wrap:anywhere">'+esc(t.model)+'</span> '+nhanDichCombo(t.model), 'wrap'),
-    chia ? td(inp('cb-w-'+i, t.weight, '', 'number', 'min="1" step="1" style="width:72px" oninput="datTyTrongCombo('+i+',this.value)"')) : '',
-    td('<div class="row-actions">'+ibtn('up', i > 0 ? 'doiChoCombo('+i+',-1)' : '', 'sm', 'Lên trên')+ibtn('down', i < n-1 ? 'doiChoCombo('+i+',1)' : '', 'sm', 'Xuống dưới')+ibtn('trash', 'boDichCombo('+i+')', 'sm', 'Bỏ khỏi combo')+'</div>', 'r'),
-  ])), 'Chưa có model nào. Thêm từ danh sách bên dưới.', 'cb-chon'));
+  const d = _combo, put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+  put('cb-dich', d.models.map((m, i) => '<div class="cb-dong"><button type="button" class="cb-keo" aria-label="Đổi thứ tự" title="Kéo để đổi thứ tự, hoặc bấm phím lên xuống" onpointerdown="keoCombo(event,'+i+')" onkeydown="phimCombo(event,'+i+')">⋮⋮</button>'
+    + '<span class="mono muted">'+(i+1)+'</span><span class="mono cb-m'+(coTrenCPA(m) ? '' : ' mat" title="CPA không còn phục vụ')+'"><i>'+esc(m)+'</i></span>'+btn('Bỏ', 'sm', '', 'boCombo('+i+')')+'</div>').join('') || '<p class="empty">Chưa có model nào</p>');
   put('cb-them', dsThemCombo());
 }
-const mucCombo = ten => _combo.models.find(m => trungTen(m.Model, ten));
 /* Mức suy luận viết sau tên, như gpt-x(high), không đổi model. */
-function nhanDichCombo(ten){
-  const m = mucCombo(ten) || mucCombo(ten.replace(/\([^()]*\)\s*$/, ''));
-  return m ? (m.Kind === 'combo' ? pill('Combo', 'info') : '') : _combo.models.length ? pill('Không có trên CPA', 'warn') : '';
-}
+const coTrenCPA = ten => !_combo.cpa.length || _combo.cpa.some(m => trungTen(m, ten) || trungTen(m, ten.replace(/\([^()]*\)\s*$/, '')));
+const conThemCombo = () => _combo.cpa.filter(m => m.toLowerCase().includes(_combo.tim.trim().toLowerCase()) && !_combo.models.some(x => trungTen(x, m)));
 function dsThemCombo(){
-  const d = _combo, tim = d.tim.trim();
-  const hang = (ten, phu, nhan, nut) => '<div class="tree-c cb-hang"><div class="who"><span class="mono">'+esc(ten)+'</span>'+(phu ? '<small>'+phu+'</small>' : '')+'</div>'+nhan+nut+'</div>';
-  const them = ten => d.targets.some(t => trungTen(t.model, ten)) ? pill('Đã thêm', 'ok') : btn('Thêm', 'sm', '', 'themCombo('+jsArg(ten)+')');
-  const ds = d.models.filter(m => m.Model.toLowerCase().includes(tim.toLowerCase()) && (m.Kind !== 'combo' || _combos.some(c => trungTen(c.alias, m.Model))));
-  return ds.map(m => hang(m.Model, '', m.Kind === 'combo' ? pill('Combo', 'info') : '<span></span>', them(m.Model))).join('')
-    + (tim && !mucCombo(tim) ? hang(tim, 'Không có trong danh sách của CPA', '<span></span>', them(tim)) : '')
-    || '<div class="empty">Chưa đọc được danh sách model của host</div>';
+  const tim = _combo.tim.trim(), nut = (ten, phu) => '<button type="button" onclick="themCombo('+jsArg(ten)+')"><span class="mono">'+esc(ten)+'</span>'+(phu ? '<small>'+phu+'</small>' : '')+'</button>';
+  return conThemCombo().map(m => nut(m, '')).join('')+(tim && !_combo.cpa.some(m => trungTen(m, tim)) ? nut(tim, 'Thêm đúng tên này') : '');
 }
 function timCombo(v){ _combo.tim = v; const el = document.getElementById('cb-them'); if (el) el.innerHTML = dsThemCombo(); }
-function themCombo(v){
-  const d = _combo, m = mucCombo(v), model = m ? m.Model : v.trim();
-  if (!model) return;
-  if (d.targets.some(t => trungTen(t.model, model))){ bad('Model này đã có trong combo'); return; }
-  d.targets.push({model, weight: 1});
-  if (!m){ d.tim = ''; const o = document.getElementById('cb-tim'); if (o) o.value = ''; }
+/* themDauCombo là phím Enter: đúng tên thì thêm nó, chưa đủ tên thì thêm dòng đầu đang hiện. */
+function themDauCombo(){ const tim = _combo.tim.trim(); if (tim) themCombo(_combo.cpa.find(m => trungTen(m, tim)) || conThemCombo()[0] || tim); }
+function themCombo(ten){
+  const d = _combo;
+  if (d.models.some(m => trungTen(m, ten))){ bad('Model này đã có trong combo'); return; }
+  d.models.push(ten); d.tim = '';
+  const o = document.getElementById('cb-tim'); if (o){ o.value = ''; o.focus(); }
   veCombo();
 }
-function datCachCombo(v){ _combo.strategy = v; veCombo(); }
-function datTyTrongCombo(i, v){ _combo.targets[i].weight = v; }
-function boDichCombo(i){ _combo.targets.splice(i, 1); veCombo(); }
-function doiChoCombo(i, delta){ const l = _combo.targets, j = i+delta; if (!l[i] || !l[j]) return; [l[i], l[j]] = [l[j], l[i]]; veCombo(); }
+function boCombo(i){ _combo.models.splice(i, 1); veCombo(); }
+function doiChoCombo(tu, den){ const l = _combo.models; if (tu !== den && l[tu] !== undefined && l[den] !== undefined) l.splice(den, 0, l.splice(tu, 1)[0]); veCombo(); }
+function phimCombo(e, i){
+  const den = e.key === 'ArrowUp' ? i-1 : e.key === 'ArrowDown' ? i+1 : -1;
+  if (den < 0 || den >= _combo.models.length) return;
+  e.preventDefault(); doiChoCombo(i, den);
+  document.querySelectorAll('#cb-dich .cb-keo')[den]?.focus();
+}
+/* keoCombo chỉ dời hình trong lúc kéo và đổi thứ tự lúc thả: vẽ lại giữa chừng làm cảm ứng mất dấu ngón tay. */
+function keoCombo(e, i){
+  const hang = [...document.querySelectorAll('#cb-dich .cb-dong')], cao = hang[i].offsetHeight, tu = e.clientY, tay = e.currentTarget;
+  let den = i;
+  e.preventDefault(); tay.focus(); tay.setPointerCapture(e.pointerId); hang[i].classList.add('dang-keo');
+  const di = ev => {
+    const lech = Math.max(-i*cao, Math.min((hang.length-1-i)*cao, ev.clientY-tu));
+    den = i + Math.round(lech/cao);
+    hang.forEach((h, k) => { h.style.transform = 'translateY('+(k === i ? lech : k > i && k <= den ? -cao : k < i && k >= den ? cao : 0)+'px)'; });
+  };
+  const tha = () => { tay.removeEventListener('pointermove', di); doiChoCombo(i, den); };
+  tay.addEventListener('pointermove', di);
+  tay.addEventListener('lostpointercapture', tha, {once: true});
+}
 async function luuCombo(){
-  const d = _combo, chia = d.strategy === 'round-robin';
-  const alias = val('cb-ten').trim(), cooldown_seconds = soHoacNull(val('cb-cd'));
+  const d = _combo, alias = val('cb-ten').trim();
   if (!alias){ bad('Nhập tên gọi'); return; }
-  if (!(cooldown_seconds >= 1 && cooldown_seconds <= 86400)){ bad('Ô Cooldown không hợp lệ', 'Nhập số giây từ 1 tới 86400'); return; }
-  if (!d.targets.length){ bad('Combo cần ít nhất một model'); return; }
-  /* Theo thứ tự thì ô tỷ trọng không hiện, nên không gửi đi con số người dùng không thấy. */
-  const targets = d.targets.map(t => ({model: t.model, weight: chia ? soHoacNull(t.weight) : 1}));
-  const hong = targets.find(t => !(t.weight >= 1 && t.weight <= 1000000));
-  if (hong){ bad('Ô Tỷ trọng không hợp lệ', hong.model+': nhập số từ 1 tới 1000000'); return; }
+  if (!d.models.length){ bad('Combo cần ít nhất một model'); return; }
   try {
-    const r = await apiPost('/combos', {id: d.id, alias, strategy: d.strategy, cooldown_seconds, enabled: d.enabled, description: val('cb-note').trim(), targets});
+    const r = await apiPost('/combos', {id: d.id, alias, enabled: d.enabled, models: d.models});
     closeDialog(); ok(d.id ? 'Đã lưu combo' : 'Đã tạo combo', alias); nhanCombo(r);
   } catch(e){ fail(e); }
 }
@@ -4170,13 +4141,8 @@ async function luuCombo(){
 async function xoaCombo(id){
   let u;
   try { u = await apiGet('/combos/usage?id='+encodeURIComponent(id)); } catch(e){ fail(e); return; }
-  const ten = '<b class="mono">'+esc(u.alias)+'</b>', cha = u.parents || [];
-  if (cha.length){
-    showDialog({ head: 'Chưa xoá được combo', width: 460, body: '<p class="sub">'+ten+' đang nằm trong <b class="mono">'+esc(cha.join(', '))+'</b>. Gỡ nó khỏi đó trước rồi mới xoá được.</p>', actions: btn('Đóng', '', '', 'closeDialog()') });
-    return;
-  }
   const noi = [[u.keys, 'key'], [u.packages, 'gói'], [u.key_packages, 'gói đã gắn vào key']].filter(([n]) => n > 0).map(([n, l]) => fmtInt(n)+' '+l).join(', ');
-  confirmDialog('Xoá combo', 'Xoá '+ten+'. Không hoàn tác được.'+(noi ? '<br>Tên này đang nằm trong danh sách model của: '+noi+'. Chỗ nào chỉ cho phép mỗi tên này sẽ không gọi được model nào.' : ''), 'Xoá', async () => {
+  confirmDialog('Xoá combo', 'Xoá <b class="mono">'+esc(u.alias)+'</b>. Không hoàn tác được.'+(noi ? '<br>Tên này đang nằm trong danh sách model của: '+noi+'. Chỗ nào chỉ cho phép mỗi tên này sẽ không gọi được model nào.' : ''), 'Xoá', async () => {
     try { const r = await apiPost('/combos/delete', {id}); ok('Đã xoá combo', u.alias); nhanCombo(r); } catch(e){ fail(e); }
   }, true);
 }

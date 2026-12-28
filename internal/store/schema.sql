@@ -1442,39 +1442,21 @@ CREATE TABLE IF NOT EXISTS extra_marks (
     PRIMARY KEY (kind, model)
 );
 
--- Combo: một tên gọi trỏ tới nhiều model xếp thứ tự. ref là tên model phẳng, hoặc mã của
--- combo con; không có cột nào cho nhà cung cấp.
+-- Combo: một tên gọi trỏ tới nhiều model xếp thứ tự. model là tên phẳng; không có cột nào cho nhà
+-- cung cấp.
 CREATE TABLE IF NOT EXISTS combos (
-    id               TEXT PRIMARY KEY,
-    alias            TEXT NOT NULL,
-    alias_key        TEXT NOT NULL UNIQUE,
-    strategy         TEXT NOT NULL CHECK (strategy IN ('priority', 'round-robin')),
-    cooldown_seconds INTEGER NOT NULL CHECK (cooldown_seconds > 0),
-    enabled          INTEGER NOT NULL DEFAULT 0,
-    description      TEXT NOT NULL DEFAULT '',
-    created_at       INTEGER NOT NULL,
-    updated_at       INTEGER NOT NULL
+    id         TEXT PRIMARY KEY,
+    alias      TEXT NOT NULL,
+    alias_key  TEXT NOT NULL UNIQUE,
+    enabled    INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS combo_targets (
+CREATE TABLE IF NOT EXISTS combo_models (
     combo_id TEXT NOT NULL REFERENCES combos(id) ON DELETE CASCADE,
     position INTEGER NOT NULL,
-    kind     TEXT NOT NULL CHECK (kind IN ('model', 'combo')),
-    ref      TEXT NOT NULL,
-    weight   INTEGER NOT NULL DEFAULT 1 CHECK (weight > 0),
+    model    TEXT NOT NULL,
     PRIMARY KEY (combo_id, position),
-    UNIQUE (combo_id, kind, ref)
-);
-
-CREATE TABLE IF NOT EXISTS combo_target_days (
-    combo_id      TEXT NOT NULL REFERENCES combos(id) ON DELETE CASCADE,
-    model         TEXT NOT NULL,
-    day           TEXT NOT NULL,
-    ok            INTEGER NOT NULL DEFAULT 0,
-    failed        INTEGER NOT NULL DEFAULT 0,
-    skipped       INTEGER NOT NULL DEFAULT 0,
-    last_error_at INTEGER NOT NULL DEFAULT 0,
-    last_status   INTEGER NOT NULL DEFAULT 0,
-    last_error    TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (combo_id, model, day)
+    UNIQUE (combo_id, model)
 );

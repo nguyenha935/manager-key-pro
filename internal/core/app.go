@@ -359,26 +359,8 @@ func (a *App) mởCombo(path func() string) error {
 	if err != nil {
 		return err
 	}
-	kho.OnCount(func() {
-		a.đờiNay().chạyGộp("ghi số lượt combo", func(ctx context.Context) {
-			if ngủ(ctx, gomSốLượtCombo) {
-				a.ghiSốLượtCombo()
-			}
-		})
-	})
 	a.Combo, a.comboRouter = kho, combo.NewRouter(path)
 	return nil
-}
-
-// gomSốLượtCombo là thời gian gom số lượt combo trước mỗi lần ghi, để lượt gọi dồn dập không thành
-// chừng ấy giao dịch.
-const gomSốLượtCombo = 3 * time.Second
-
-// ghiSốLượtCombo xả số lượt combo đang gom trong bộ nhớ xuống bảng.
-func (a *App) ghiSốLượtCombo() {
-	if err := a.Combo.Flush(); err != nil {
-		log.Printf("[mkp] %v", err)
-	}
 }
 
 // làmTươi xin một lượt firstRefresh cho một đời.
@@ -505,13 +487,6 @@ func (a *App) dọnLịchSử(ctx context.Context) {
 	}
 	if err != nil {
 		log.Printf("[mkp] dọn lịch sử quá hạn giữ: %v", err)
-	}
-	mốc, err := history.Cutoff(a.DB, store.Now())
-	if err == nil {
-		err = a.Combo.Purge(mốc)
-	}
-	if err != nil {
-		log.Printf("[mkp] dọn số lượt combo quá hạn giữ: %v", err)
 	}
 }
 
@@ -789,7 +764,6 @@ func (a *App) Close() error {
 	if !d.đóng(closeWait) {
 		log.Printf("[mkp] tắt plugin khi còn việc nền chưa dừng sau %s", closeWait)
 	}
-	a.ghiSốLượtCombo()
 	return a.DB.Close()
 }
 

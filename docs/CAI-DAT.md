@@ -353,17 +353,16 @@ Bản mới không nâng bậc thì bỏ bước 2. Chạy ổn rồi thì xoá 
 
 ## 4. Combo
 
-Combo là một tên gọi trỏ tới nhiều model. Khách gọi tên ấy như gọi một model; model đầu lỗi hay hết lượt thì MKP chuyển
-sang model kế, và cho model vừa lỗi cooldown.
+Combo là một tên gọi trỏ tới nhiều model. Khách gọi tên ấy như gọi một model; MKP thử model đầu tiên, lỗi thì sang model
+kế, cho tới khi có model trả lời. Lượt sau lại bắt đầu từ model đầu.
 
-Mở **Combo**, bấm **Tạo combo**, đặt tên rồi xếp các model theo thứ tự muốn dùng. Combo gọi được ngay sau khi lưu.
+Mở **Combo**, bấm **Tạo combo**, đặt tên rồi kéo các model theo thứ tự muốn thử. Combo gọi được ngay sau khi lưu.
 
-- **Chuyển sang model kế** khi model trước trả 401, 402, 403, 404, 408, 429, mọi mã từ 500, mất kết nối, hoặc không còn
-  nguồn nào. Yêu cầu sai (400, 409, 413, 422) thì trả lỗi ngay, vì model nào cũng sẽ trả như vậy.
+- **Nguồn** của từng model do CPA chọn, và CPA cũng là nơi cho tài khoản hết lượt hay bị chặn nghỉ.
 - **Khách đã nhận chữ thì không chuyển nữa**: luồng đứt giữa chừng kết thúc bằng lỗi.
-- **Mọi model đều hỏng** thì khách nhận 503; mọi model đang cooldown thì nhận 429.
+- **Mọi model đều hỏng** thì khách nhận 503. Nếu có model chê chính yêu cầu (400, 409, 413, 422) thì khách nhận câu ấy.
 - **Tiền** tính theo model đã trả lời, một lần cho mỗi lượt gọi.
-- **Danh sách model cho phép** của key và gói xét tên combo. Cho phép `combo-a` là đủ, không cần thêm từng model bên trong.
+- **Danh sách model cho phép** của key và gói xét tên combo. Cho phép `tro-ly` là đủ, không cần thêm từng model bên trong.
 - **Giới hạn nhà cung cấp và credential** của key, của gói vẫn áp cho từng model bên trong.
 - Trong danh sách model của Codex, Claude Code và Gemini, combo mới hiện sau lần CPA nạp lại cấu hình kế tiếp.
 

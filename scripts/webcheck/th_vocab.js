@@ -105,7 +105,6 @@ const VOCAB = [
   'Số model embedding',    // quy tắc 2: cùng gốc 'Số model', khác câu hỏi
   'Số model rerank',       // quy tắc 2: cùng gốc 'Số model', khác câu hỏi
   'Endpoint',              // quy tắc 4: base URL của nguồn embedding riêng; 'endpoint' giữ tiếng Anh theo GLOSSARY
-  'Cách chọn · Cooldown',  // quy tắc 1 và 3: ô mang hai dữ kiện của một combo, cách nó chọn model và số giây cooldown
   'Kết quả gọi thử',       // quy tắc 3: kết cục của lần gọi thử gần nhất một nguồn Decision (một SỰ KIỆN, nên 'Kết quả' chứ không 'Trạng thái'); cột 'Trạng thái' cạnh nó là tình trạng bật/tắt của nguồn
 
   'API key · Tài khoản', 'Biến động', 'Chi phí', 'Chi tiết', 'Chu kỳ', 'Credential',

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -163,8 +164,8 @@ func (h *cpaGiả) called() []string {
 	return out
 }
 
-// kho dựng kho combo trên DB tạm với đồng hồ chỉnh được.
-func kho(t *testing.T, list ...Combo) (*Store, *time.Time) {
+// kho dựng kho combo trên DB tạm.
+func kho(t *testing.T, list ...Combo) *Store {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "mkp.db"))
 	if err != nil {
@@ -175,22 +176,16 @@ func kho(t *testing.T, list ...Combo) (*Store, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
-	s.state.now = func() time.Time { return now }
 	for _, c := range list {
 		if _, err := s.Save(c); err != nil {
 			t.Fatalf("lưu %s: %v", c.Alias, err)
 		}
 	}
-	return s, &now
+	return s
 }
 
-func đặt(alias, strategy string, models ...string) Combo {
-	c := Combo{Alias: alias, Strategy: strategy, CooldownSeconds: 60, Enabled: true}
-	for _, m := range models {
-		c.Targets = append(c.Targets, Target{Model: m})
-	}
-	return c
+func đặt(alias string, models ...string) Combo {
+	return Combo{Alias: alias, Enabled: true, Models: models}
 }
 
 type kếtQuả struct {
@@ -262,129 +257,93 @@ func được(text string) cách { return cách{chunks: []string{text}} }
 
 const dữLiệu = `{"model":"x","choices":[]}`
 
-// TestLuatDoiDich là bảng luật của một đích hỏng: có sang đích kế không, đích ấy có cooldown không.
-func TestLuatDoiDich(t *testing.T) {
-	const (
-		kế, dừng = true, false
-	)
-	json404 := func(m string) *Error { return &Error{Status: 404, Message: `{"error":{"message":"` + m + `"}}`} }
-	luật := []struct {
-		tên            string
-		hỏng           cách
-		sangKế, nguội  bool
-		khôngTínhChoAi bool
-	}{
-		{"400", cách{err: &Error{Status: 400, Message: "bad"}}, dừng, false, false},
-		{"401", cách{err: &Error{Status: 401, Message: "x"}}, kế, true, false},
-		{"402", cách{err: &Error{Status: 402, Message: "x"}}, kế, true, false},
-		{"403", cách{err: &Error{Status: 403, Message: "x"}}, kế, true, false},
-		{"404 thường", cách{err: json404("model not found in store\\\",\\\"retryable\\\":false")}, kế, true, false},
-		{"404 store tắt", cách{err: json404("Items are not persisted when `store` is set to false.")}, dừng, false, false},
-		{"404 store=false", cách{err: json404("store is false for this request")}, dừng, false, false},
-		{"408", cách{err: &Error{Status: 408, Message: "x"}}, kế, true, false},
-		{"409", cách{err: &Error{Status: 409, Message: "x"}}, dừng, false, false},
-		{"413", cách{err: &Error{Status: 413, Message: "x"}}, dừng, false, false},
-		{"422", cách{err: &Error{Status: 422, Message: "x"}}, dừng, false, false},
-		{"429", cách{err: &Error{Status: 429, Message: "x"}}, kế, true, false},
-		{"500", cách{err: &Error{Status: 500, Message: "x"}}, kế, true, false},
-		{"503", cách{err: &Error{Status: 503, Message: "no auth available"}}, kế, true, false},
-		{"504 chờ quá lâu", cách{err: &Error{Status: 504, Message: "context deadline exceeded (Client.Timeout exceeded)"}}, kế, true, false},
-		{"529", cách{err: &Error{Status: 529, Message: "overloaded"}}, kế, true, false},
-		{"mã nằm trong chữ", cách{err: &Error{Message: "upstream returned status 502"}}, kế, true, false},
-		{"mất kết nối", cách{err: &Error{Message: "unexpected EOF"}}, kế, true, false},
-		{"không có mã", cách{err: &Error{Message: "stream error: PROTOCOL_ERROR"}}, kế, false, false},
-		{"model không nguồn nào có", cách{err: &Error{Status: 400, Message: `{"error":{"message":"unknown provider for model a","code":"model_not_found"}}`}}, kế, true, false},
-		{"plugin từ chối key", cách{err: &Error{Status: 403, Message: "provider_not_allowed"}, refused: true}, kế, false, true},
-		{"khách bỏ", cách{err: &Error{Status: 500, Message: "x"}, bye: true}, dừng, false, true},
+func lỗi(mã int, chữ string) cách { return cách{err: &Error{Status: mã, Message: chữ}} }
+
+// TestLuatDoiModel: model hỏng kiểu gì cũng sang model kế, và lượt sau lại thử từ model đầu. Chỉ
+// khách bỏ mới dừng.
+func TestLuatDoiModel(t *testing.T) {
+	hỏng := map[string]cách{
+		"không có mã":              lỗi(0, "stream error: PROTOCOL_ERROR"),
+		"model không nguồn nào có": lỗi(400, `{"error":{"message":"unknown provider for model a","code":"model_not_found"}}`),
+		"plugin từ chối key":       {err: &Error{Status: 403, Message: "provider_not_allowed"}, refused: true},
 	}
-	for _, l := range luật {
-		t.Run(l.tên, func(t *testing.T) {
+	for _, mã := range []int{400, 401, 402, 403, 404, 408, 409, 413, 422, 429, 500, 502, 503, 504, 529} {
+		hỏng[strconv.Itoa(mã)] = lỗi(mã, "x")
+	}
+	for tên, a := range hỏng {
+		t.Run(tên, func(t *testing.T) {
 			haiĐường(t, func(t *testing.T, stream bool) {
-				s, _ := kho(t, đặt("combo-a", Priority, "a", "b"))
-				h := newCPA(map[string]cách{"a": l.hỏng, "b": được(dữLiệu)})
-				kq := gọi(t, s, h, stream, "combo-a")
-				muốn := []string{"a"}
-				if l.sangKế {
-					muốn = append(muốn, "b")
+				s := kho(t, đặt("combo-a", "a", "b", "c"))
+				h := newCPA(map[string]cách{"a": a, "b": a, "c": được(dữLiệu)})
+				for lượt := 1; lượt <= 2; lượt++ {
+					if kq := gọi(t, s, h, stream, "combo-a"); kq.err != nil {
+						t.Fatalf("lỗi trả khách: %v", kq.err)
+					}
 				}
-				if got := h.called(); !reflect.DeepEqual(got, muốn) {
-					t.Fatalf("đã gọi %v, muốn %v", got, muốn)
+				if got := h.called(); !reflect.DeepEqual(got, []string{"a", "b", "c", "a", "b", "c"}) {
+					t.Fatalf("đã gọi %v", got)
 				}
-				if l.sangKế != (kq.err == nil) {
-					t.Fatalf("lỗi trả khách: %v", kq.err)
+			})
+		})
+	}
+	haiĐường(t, func(t *testing.T, stream bool) {
+		s := kho(t, đặt("combo-a", "a", "b"))
+		h := newCPA(map[string]cách{"a": {err: &Error{Status: 500, Message: "x"}, bye: true}, "b": được(dữLiệu)})
+		if kq := gọi(t, s, h, stream, "combo-a"); kq.err != errGone || len(h.called()) != 1 || h.left != 1 {
+			t.Fatalf("khách đã bỏ: %+v, gọi %v", kq, h.called())
+		}
+	})
+}
+
+// TestLuatKhongConModelNao: khách nhận gì khi không model nào phục vụ được.
+func TestLuatKhongConModelNao(t *testing.T) {
+	từChối := cách{err: &Error{Status: 403, Message: "provider_not_allowed"}, refused: true}
+	sai, hết := lỗi(422, "sai yêu cầu"), lỗi(429, "hết lượt")
+	ca := map[string]struct {
+		a, b    cách
+		mã      int
+		chữ     string
+		từChối  bool
+		bọc     bool
+		chiTiết string
+	}{
+		"mọi model hỏng":                {a: lỗi(500, "x"), b: hết, mã: 503, bọc: true, chiTiết: "hết lượt"},
+		"không nguồn nào có":            {a: hết, b: lỗi(400, `{"error":{"message":"unknown provider for model b","code":"model_not_found"}}`), mã: 503, bọc: true},
+		"có model chê yêu cầu":          {a: sai, b: hết, mã: 422, chữ: "sai yêu cầu"},
+		"model cuối chê yêu cầu":        {a: hết, b: lỗi(400, "bad"), mã: 400, chữ: "bad"},
+		"store tắt":                     {a: lỗi(404, "Items are not persisted when `store` is set to false."), b: hết, mã: 404, chữ: "Items are not persisted when `store` is set to false."},
+		"key bị từ chối ở mọi model":    {a: từChối, b: từChối, mã: 403, chữ: "provider_not_allowed", từChối: true},
+		"một từ chối, một hỏng ở nguồn": {a: từChối, b: hết, mã: 503, bọc: true, chiTiết: "hết lượt"},
+	}
+	for tên, c := range ca {
+		t.Run(tên, func(t *testing.T) {
+			haiĐường(t, func(t *testing.T, stream bool) {
+				h := newCPA(map[string]cách{"a": c.a, "b": c.b})
+				kq := gọi(t, kho(t, đặt("Combo-A", "a", "b")), h, stream, "combo-a")
+				if kq.err == nil || kq.err.Status != c.mã || !c.bọc && kq.err.Message != c.chữ || !reflect.DeepEqual(h.failed, []bool{c.từChối}) {
+					t.Fatalf("%+v, báo %v", kq.err, h.failed)
 				}
-				if !l.sangKế && !l.hỏng.bye && (kq.err.Status != l.hỏng.err.Status || kq.err.Message != l.hỏng.err.Message) {
-					t.Fatalf("khách nhận %d %q, muốn nguyên lỗi của model", kq.err.Status, kq.err.Message)
+				if len(h.called()) != 2 {
+					t.Fatalf("đã gọi %v", h.called())
 				}
-				c, _ := s.Book().Find("combo-a")
-				if nguội := s.state.wait(c, c.Targets[0]) > 0; nguội != l.nguội {
-					t.Fatalf("cooldown = %v, muốn %v", nguội, l.nguội)
+				if !c.bọc {
+					return
 				}
-				views, err := s.Views(0)
-				if err != nil {
-					t.Fatal(err)
+				var out struct {
+					Error struct{ Alias, Code, Detail string }
 				}
-				hỏng := int64(1)
-				if l.khôngTínhChoAi {
-					hỏng = 0
-				}
-				if got := views[0].Targets[0]; got.Failed != hỏng || got.OK != 0 {
-					t.Fatalf("số lượt của a: %+v, muốn hỏng %d", got.tally, hỏng)
+				if err := json.Unmarshal([]byte(kq.err.Message), &out); err != nil || out.Error.Code != "model_route_unavailable" ||
+					out.Error.Alias != "Combo-A" || c.chiTiết != "" && out.Error.Detail != c.chiTiết {
+					t.Fatalf("thân lỗi %s", kq.err.Message)
 				}
 			})
 		})
 	}
 }
 
-// TestLuatKhongConDichNao: khách nhận mã nào khi cả combo không phục vụ được.
-func TestLuatKhongConDichNao(t *testing.T) {
-	haiĐường(t, func(t *testing.T, stream bool) {
-		hỏng := cách{err: &Error{Status: 429, Message: "hết lượt"}}
-		s, now := kho(t, đặt("Combo-A", Priority, "a", "b"))
-		h := newCPA(map[string]cách{"a": hỏng, "b": hỏng})
-		đọc := func(e *Error) (out struct {
-			Error struct{ Alias, Code, Message, Detail string }
-		}) {
-			t.Helper()
-			if err := json.Unmarshal([]byte(e.Message), &out); err != nil {
-				t.Fatalf("thân lỗi %q: %v", e.Message, err)
-			}
-			return out
-		}
-		kq := gọi(t, s, h, stream, "combo-a")
-		if e := đọc(kq.err).Error; kq.err.Status != 503 || e.Code != "model_route_unavailable" || e.Alias != "Combo-A" || e.Detail != "hết lượt" {
-			t.Fatalf("mọi model hỏng: %d %+v", kq.err.Status, e)
-		}
-		*now = now.Add(20 * time.Second)
-		kq = gọi(t, s, h, stream, "combo-a")
-		if e := đọc(kq.err).Error; kq.err.Status != 429 || e.Code != "model_route_cooldown" || e.Detail != "retry after 40 seconds" {
-			t.Fatalf("mọi model đang cooldown: %d %+v", kq.err.Status, e)
-		}
-		if n := len(h.called()); n != 2 {
-			t.Fatalf("đang cooldown mà vẫn gọi, tổng %d lượt", n)
-		}
-		*now = now.Add(41 * time.Second)
-		h.models["a"] = được(dữLiệu)
-		if kq = gọi(t, s, h, stream, "combo-a"); kq.err != nil || h.called()[2] != "a" {
-			t.Fatalf("hết cooldown phải về model đầu: %v %v", kq.err, h.called())
-		}
-
-		từChối := cách{err: &Error{Status: 403, Message: "provider_not_allowed"}, refused: true}
-		h = newCPA(map[string]cách{"a": từChối, "b": từChối})
-		kq = gọi(t, s, h, stream, "combo-a")
-		if kq.err.Status != 403 || kq.err.Message != "provider_not_allowed" || !reflect.DeepEqual(h.failed, []bool{true}) {
-			t.Fatalf("key bị từ chối ở mọi model: %+v, báo %v", kq.err, h.failed)
-		}
-		h = newCPA(map[string]cách{"a": từChối, "b": hỏng})
-		if kq = gọi(t, s, h, stream, "combo-a"); kq.err.Status != 503 || !reflect.DeepEqual(h.failed, []bool{false}) {
-			t.Fatalf("một từ chối, một hỏng thật: %+v, báo %v", kq.err, h.failed)
-		}
-	})
-}
-
 // TestLuatSauByteDau: khách đã nhận dữ liệu thì không đổi đích nữa, và lỗi đi ra bằng cách đóng luồng.
 func TestLuatSauByteDau(t *testing.T) {
-	s, _ := kho(t, đặt("combo-a", Priority, "a", "b"))
+	s := kho(t, đặt("combo-a", "a", "b"))
 	h := newCPA(map[string]cách{
 		"a": {chunks: []string{"data: {\"model\":\"a\",\"n\":1}\n\n"}, broken: "status 429: hết lượt"}, "b": được(dữLiệu)})
 	kq := gọi(t, s, h, true, "combo-a")
@@ -394,50 +353,28 @@ func TestLuatSauByteDau(t *testing.T) {
 	if got := h.called(); !reflect.DeepEqual(got, []string{"a"}) || !reflect.DeepEqual(h.served, []string{"a"}) || h.failed != nil {
 		t.Fatalf("gọi %v, phục vụ %v, báo hỏng %v", got, h.served, h.failed)
 	}
-	c, _ := s.Book().Find("combo-a")
-	if s.state.wait(c, c.Targets[0]) == 0 {
-		t.Fatal("model đứt giữa luồng vì 429 phải cooldown")
-	}
 }
 
 // TestLuongRongLaHong: luồng kết thúc mà không có byte nào thì chưa phục vụ được gì.
 func TestLuongRongLaHong(t *testing.T) {
-	s, _ := kho(t, đặt("combo-a", Priority, "a", "b"))
+	s := kho(t, đặt("combo-a", "a", "b"))
 	h := newCPA(map[string]cách{"a": {}, "b": được(dữLiệu)})
 	if kq := gọi(t, s, h, true, "combo-a"); kq.err != nil || !reflect.DeepEqual(h.served, []string{"b"}) {
 		t.Fatalf("%+v phục vụ bởi %v", kq, h.served)
 	}
 }
 
-// TestLuatLongNhau: combo con chạy theo luật của chính nó, mỗi combo và mỗi model chỉ được thử một
-// lần trong một lượt, và combo con đang tắt vẫn chạy trong combo cha.
-func TestLuatLongNhau(t *testing.T) {
+// TestLuatTenGoi: combo tắt không nhận tên gọi mới, nhưng lượt CPA đã nhận thì chạy cho xong.
+func TestLuatTenGoi(t *testing.T) {
 	haiĐường(t, func(t *testing.T, stream bool) {
-		con := đặt("con", Priority, "a", "b")
-		con.Enabled, con.CooldownSeconds = false, 5
-		s, now := kho(t, con, đặt("giua", Priority, "con", "c"), đặt("cha", Priority, "con", "giua", "b", "d"))
-		hỏng := cách{err: &Error{Status: 500, Message: "x"}}
-		h := newCPA(map[string]cách{"a": hỏng, "b": hỏng, "c": hỏng, "d": được(dữLiệu)})
-		if kq := gọi(t, s, h, stream, "cha"); kq.err != nil {
-			t.Fatal(kq.err)
+		tắt := đặt("combo-a", "a")
+		tắt.Enabled = false
+		s, h := kho(t, tắt), newCPA(map[string]cách{"a": được(dữLiệu)})
+		if s.Owns("combo-a") || s.Targets("combo-a") != nil {
+			t.Fatal("combo đang tắt vẫn nhận tên gọi")
 		}
-		if got := h.called(); !reflect.DeepEqual(got, []string{"a", "b", "c", "d"}) {
-			t.Fatalf("đã gọi %v", got)
-		}
-		if got := s.Targets("cha"); !reflect.DeepEqual(got, []string{"a", "b", "c", "d"}) {
-			t.Fatalf("trải ra %v", got)
-		}
-		*now = now.Add(6 * time.Second)
-		h.models["a"] = được(dữLiệu)
-		h.calls = nil
-		if kq := gọi(t, s, h, stream, "cha"); kq.err != nil || h.called()[0] != "a" {
-			t.Fatalf("cooldown 5 giây của combo con đã hết mà gọi %v (%v)", h.called(), kq.err)
-		}
-		if s.Owns("con") || s.Targets("con") != nil {
-			t.Fatal("combo đang tắt vẫn nhận tên gọi từ ngoài")
-		}
-		if kq := gọi(t, s, h, stream, "con"); kq.err != nil {
-			t.Fatalf("lượt đã nhận trước lúc tắt phải chạy cho xong: %v", kq.err)
+		if kq := gọi(t, s, h, stream, "combo-a"); kq.err != nil {
+			t.Fatalf("lượt đã nhận trước lúc tắt: %v", kq.err)
 		}
 		if kq := gọi(t, s, h, stream, "khong-co"); kq.err == nil || kq.err.Status != 502 {
 			t.Fatalf("tên không phải combo: %+v", kq.err)
@@ -445,45 +382,11 @@ func TestLuatLongNhau(t *testing.T) {
 	})
 }
 
-// TestLuatChiaLuot: chia lượt đúng tỷ trọng qua nhiều lượt, và khi một model cooldown thì phần của
-// nó sang model còn lại chứ không làm mất lượt nào.
-func TestLuatChiaLuot(t *testing.T) {
-	c := đặt("xoay", RoundRobin, "a", "b")
-	c.Targets[0].Weight = 3
-	s, now := kho(t, c)
-	h := newCPA(map[string]cách{"a": được(dữLiệu), "b": được(dữLiệu)})
-	đếm := func(n int) map[string]int {
-		h.calls = nil
-		for range n {
-			if kq := gọi(t, s, h, false, "xoay"); kq.err != nil {
-				t.Fatal(kq.err)
-			}
-		}
-		out := map[string]int{}
-		for _, m := range h.called() {
-			out[m]++
-		}
-		return out
-	}
-	if got := đếm(400); got["a"] != 300 || got["b"] != 100 {
-		t.Fatalf("400 lượt chia %v", got)
-	}
-	h.models["a"] = cách{err: &Error{Status: 500, Message: "x"}}
-	if got := đếm(40); got["a"] != 1 || got["b"] != 40 {
-		t.Fatalf("a hỏng: %v", got)
-	}
-	h.models["a"] = được(dữLiệu)
-	*now = now.Add(time.Hour)
-	if got := đếm(400); got["a"] != 300 || got["b"] != 100 {
-		t.Fatalf("a chạy lại: %v", got)
-	}
-}
-
 // TestLuatGiuNguyenYeuCau: đích nhận đúng thân, tiêu đề, định dạng của khách, chỉ khác tên model;
 // khách nhận lại đúng cái tên họ đã gọi, kể cả hoa thường và mức suy luận.
 func TestLuatGiuNguyenYeuCau(t *testing.T) {
 	haiĐường(t, func(t *testing.T, stream bool) {
-		s, _ := kho(t, đặt("combo-a", Priority, "model-x", "model-y(low)"))
+		s := kho(t, đặt("combo-a", "model-x", "model-y(low)"))
 		h := newCPA(map[string]cách{"model-x(high)": {err: &Error{Status: 500, Message: "x"}}, "model-y(low)": được(dữLiệu)})
 		kq := gọi(t, s, h, stream, "Combo-A(high)")
 		if kq.err != nil || !strings.Contains(kq.out, `"model":"Combo-A(high)"`) || kq.headers.Get("X-From") != "model-y(low)" {
@@ -516,7 +419,7 @@ func TestLuatTatHan(t *testing.T) {
 	}
 	for _, chỗ := range []string{"đọc", "gửi"} {
 		t.Run(chỗ, func(t *testing.T) {
-			s, _ := kho(t, đặt("combo-a", Priority, "a", "b"))
+			s := kho(t, đặt("combo-a", "a", "b"))
 			h := newCPA(map[string]cách{"a": được("data: {}\n\n"), "b": được(dữLiệu)})
 			kẹt, thả := make(chan struct{}, 1), make(chan struct{})
 			đợi := func() { kẹt <- struct{}{}; <-thả }
@@ -559,7 +462,7 @@ func TestLuatTatHan(t *testing.T) {
 
 // TestHoangLoanKhongRaNgoai: một lần hoảng loạn trong luồng là lỗi của lượt ấy, không phải của CPA.
 func TestHoangLoanKhongRaNgoai(t *testing.T) {
-	s, _ := kho(t, đặt("combo-a", Priority, "a"))
+	s := kho(t, đặt("combo-a", "a"))
 	for _, đãGửi := range []bool{false, true} {
 		h := newCPA(map[string]cách{"a": được("data: {}\n\n")})
 		n := 0

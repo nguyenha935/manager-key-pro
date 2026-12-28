@@ -91,8 +91,8 @@ func (e *Engine) Usage(payload []byte) ([]byte, error) {
 	if in.APIKey == "" {
 		return noChange, nil
 	}
-	// Combo của chính plugin mà mọi đích đang cooldown: CPA báo một "lượt gọi" mang tên plugin
-	// này, trong khi không nhà cung cấp nào được gọi.
+	// Combo của chính plugin mà chưa model nào được gọi, như lượt đếm token: CPA báo một "lượt gọi"
+	// mang tên plugin này, trong khi không nhà cung cấp nào được gọi.
 	if in.Provider == selfProvider && in.AuthID == "" {
 		return noChange, nil
 	}

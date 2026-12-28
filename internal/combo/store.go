@@ -5,26 +5,24 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
-// Store là kho combo: bảng trong DB, ảnh chụp trong bộ nhớ, trạng thái cooldown và số lượt.
+// Store là kho combo: bảng trong DB và ảnh chụp trong bộ nhớ.
 type Store struct {
 	db    *store.DB
 	write sync.Mutex
 	book  atomic.Pointer[Book]
-	state *state
-	stats stats
 }
 
 // Open đọc mọi combo vào bộ nhớ.
 func Open(db *store.DB) (*Store, error) {
-	s := &Store{db: db, state: newState(time.Now), stats: newStats()}
+	s := &Store{db: db}
 	return s, s.reload()
 }
 
@@ -38,14 +36,13 @@ func (s *Store) Book() *Book {
 	return newBook(nil)
 }
 
-// Targets trả các model lá của một combo ĐANG BẬT, rỗng khi tên không phải combo.
+// Targets trả các model của một combo ĐANG BẬT, rỗng khi tên không phải combo.
 func (s *Store) Targets(name string) []string {
-	b := s.Book()
-	c, ok := b.Serving(name)
+	c, ok := s.Book().Serving(name)
 	if !ok {
 		return nil
 	}
-	return b.Leaves(c)
+	return slices.Clone(c.Models)
 }
 
 // Owns nói tên gọi có phải combo đang bật không.
@@ -59,95 +56,72 @@ func (s *Store) reload() error {
 	if err != nil {
 		return err
 	}
-	b := newBook(list)
-	s.book.Store(b)
-	s.state.sync(b)
+	s.book.Store(newBook(list))
 	return nil
 }
 
 func readAll(db *sql.DB) ([]*Combo, error) {
 	rows, err := db.Query(`
-		SELECT id, alias, strategy, cooldown_seconds, enabled, description, created_at, updated_at
-		  FROM combos ORDER BY alias_key`)
+		SELECT c.id, c.alias, c.enabled, c.created_at, c.updated_at, m.model
+		  FROM combos c JOIN combo_models m ON m.combo_id = c.id
+		 ORDER BY c.alias_key, m.position`)
 	if err != nil {
 		return nil, fmt.Errorf("đọc combo: %w", err)
 	}
 	defer rows.Close()
-	var (
-		list []*Combo
-		byID = map[string]*Combo{}
-	)
+	var list []*Combo
 	for rows.Next() {
-		c := &Combo{Targets: []Target{}}
-		if err := rows.Scan(&c.ID, &c.Alias, &c.Strategy, &c.CooldownSeconds, &c.Enabled,
-			&c.Description, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		var (
+			c     Combo
+			model string
+		)
+		if err := rows.Scan(&c.ID, &c.Alias, &c.Enabled, &c.CreatedAt, &c.UpdatedAt, &model); err != nil {
 			return nil, fmt.Errorf("đọc hàng combo: %w", err)
 		}
-		list, byID[c.ID] = append(list, c), c
+		if n := len(list); n == 0 || list[n-1].ID != c.ID {
+			list = append(list, &c)
+		}
+		last := list[len(list)-1]
+		last.Models = append(last.Models, model)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("duyệt combo: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("đóng danh sách combo: %w", err)
-	}
-	targets, err := db.Query(`SELECT combo_id, kind, ref, weight FROM combo_targets ORDER BY combo_id, position`)
-	if err != nil {
-		return nil, fmt.Errorf("đọc model của combo: %w", err)
-	}
-	defer targets.Close()
-	for targets.Next() {
-		var (
-			id, ref string
-			t       Target
-		)
-		if err := targets.Scan(&id, &t.Kind, &ref, &t.Weight); err != nil {
-			return nil, fmt.Errorf("đọc hàng model của combo: %w", err)
-		}
-		if t.Kind == KindCombo {
-			t.child = ref
-		} else {
-			t.Model = ref
-		}
-		if c := byID[id]; c != nil {
-			c.Targets = append(c.Targets, t)
-		}
-	}
-	if err := targets.Err(); err != nil {
-		return nil, fmt.Errorf("duyệt model của combo: %w", err)
 	}
 	return list, nil
 }
 
 // Save tạo combo (ID rỗng) hoặc thay trọn một combo đã có. Tên gọi không đổi được sau khi tạo.
-func (s *Store) Save(c Combo) (*Combo, error) {
+func (s *Store) Save(in Combo) (*Combo, error) {
 	s.write.Lock()
 	defer s.write.Unlock()
-	ready, err := s.Book().prepare(c)
+	c, err := s.Book().prepare(in)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.db.Tx(func(tx *sql.Tx) error { return writeCombo(tx, ready) }); err != nil {
+	if err := s.db.Tx(func(tx *sql.Tx) error { return writeCombo(tx, c) }); err != nil {
 		return nil, err
 	}
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
-	return s.Book().byID[ready.ID], nil
+	return s.Book().byID[c.ID], nil
 }
 
 // prepare kiểm một combo sắp ghi và điền mã, mốc thời gian.
-func (b *Book) prepare(in Combo) (*Combo, error) {
-	c := in.clone()
-	now := store.Now()
-	c.CreatedAt, c.UpdatedAt = now, now
+func (b *Book) prepare(c Combo) (*Combo, error) {
+	c.Models = slices.Clone(c.Models)
+	c.UpdatedAt = store.Now()
 	if c.ID == "" {
-		if _, taken := b.Find(c.Alias); taken {
-			return nil, invalid("đã có combo tên %s", strings.TrimSpace(c.Alias))
+		alias := strings.TrimSpace(c.Alias)
+		if _, taken := b.Find(alias); taken {
+			return nil, invalid("đã có combo tên %s", alias)
 		}
-		if user := b.usingAsModel(c.Alias); user != "" {
-			return nil, invalid("combo %s đang dùng %s như một model", user, strings.TrimSpace(c.Alias))
+		for _, other := range b.list {
+			if slices.ContainsFunc(other.Models, func(m string) bool { return nameKey(BaseName(m)) == nameKey(alias) }) {
+				return nil, invalid("combo %s đang dùng %s như một model", other.Alias, alias)
+			}
 		}
+		c.CreatedAt = c.UpdatedAt
 	} else {
 		old, ok := b.byID[c.ID]
 		if !ok {
@@ -155,63 +129,34 @@ func (b *Book) prepare(in Combo) (*Combo, error) {
 		}
 		c.Alias, c.CreatedAt = old.Alias, old.CreatedAt
 	}
-	if err := b.normalize(c); err != nil {
+	if err := b.normalize(&c); err != nil {
 		return nil, err
 	}
 	if c.ID == "" {
 		c.ID = newID()
 	}
-	return c, nil
-}
-
-func (c *Combo) clone() *Combo {
-	out := *c
-	out.Targets = append([]Target(nil), c.Targets...)
-	return &out
+	return &c, nil
 }
 
 func writeCombo(tx *sql.Tx, c *Combo) error {
 	if _, err := tx.Exec(`
-		INSERT INTO combos (id, alias, alias_key, strategy, cooldown_seconds, enabled, description, created_at, updated_at)
-		VALUES (?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET strategy = excluded.strategy,
-			cooldown_seconds = excluded.cooldown_seconds, enabled = excluded.enabled,
-			description = excluded.description, updated_at = excluded.updated_at`,
-		c.ID, c.Alias, nameKey(c.Alias), c.Strategy, c.CooldownSeconds, c.Enabled,
-		c.Description, c.CreatedAt, c.UpdatedAt); err != nil {
+		INSERT INTO combos (id, alias, alias_key, enabled, created_at, updated_at) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`,
+		c.ID, c.Alias, nameKey(c.Alias), c.Enabled, c.CreatedAt, c.UpdatedAt); err != nil {
 		return fmt.Errorf("ghi combo: %w", err)
 	}
-	if _, err := tx.Exec(`DELETE FROM combo_targets WHERE combo_id = ?`, c.ID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM combo_models WHERE combo_id = ?`, c.ID); err != nil {
 		return fmt.Errorf("thay model của combo: %w", err)
 	}
-	for i, t := range c.Targets {
-		ref := t.Model
-		if t.Kind == KindCombo {
-			ref = t.child
-		}
-		if _, err := tx.Exec(`
-			INSERT INTO combo_targets (combo_id, position, kind, ref, weight) VALUES (?,?,?,?,?)`,
-			c.ID, i, t.Kind, ref, t.Weight); err != nil {
+	for i, m := range c.Models {
+		if _, err := tx.Exec(`INSERT INTO combo_models (combo_id, position, model) VALUES (?,?,?)`, c.ID, i, m); err != nil {
 			return fmt.Errorf("ghi model của combo: %w", err)
 		}
 	}
 	return nil
 }
 
-// usingAsModel trả tên combo đang có một đích phẳng mang tên này.
-func (b *Book) usingAsModel(name string) string {
-	for _, c := range b.list {
-		for _, t := range c.Targets {
-			if base, _ := splitLevel(t.Model); t.Kind == KindModel && nameKey(base) == nameKey(name) {
-				return c.Alias
-			}
-		}
-	}
-	return ""
-}
-
-// SetEnabled bật hay tắt tên gọi. Combo con đang tắt vẫn chạy được trong combo cha. Bật lại
-// thì mọi cooldown đang tính của nó bị bỏ.
+// SetEnabled bật hay tắt tên gọi.
 func (s *Store) SetEnabled(id string, on bool) (*Combo, error) {
 	s.write.Lock()
 	defer s.write.Unlock()
@@ -222,26 +167,19 @@ func (s *Store) SetEnabled(id string, on bool) (*Combo, error) {
 		on, store.Now(), id); err != nil {
 		return nil, fmt.Errorf("bật tắt combo: %w", err)
 	}
-	if on {
-		s.state.reset(id)
-	}
 	if err := s.reload(); err != nil {
 		return nil, err
 	}
 	return s.Book().byID[id], nil
 }
 
-// Delete xoá một combo. Combo khác còn chứa nó thì từ chối.
+// Delete xoá một combo.
 func (s *Store) Delete(id string) (*Combo, error) {
 	s.write.Lock()
 	defer s.write.Unlock()
-	b := s.Book()
-	c, ok := b.byID[id]
+	c, ok := s.Book().byID[id]
 	if !ok {
 		return nil, store.ErrNotFound
-	}
-	if parents := b.Parents(id); len(parents) > 0 {
-		return nil, invalid("combo %s đang nằm trong %s; gỡ nó khỏi đó trước", c.Alias, strings.Join(parents, ", "))
 	}
 	if _, err := s.db.SQL().Exec(`DELETE FROM combos WHERE id = ?`, id); err != nil {
 		return nil, fmt.Errorf("xoá combo: %w", err)

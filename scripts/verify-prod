@@ -406,20 +406,11 @@ info "dòng chốt theo model khác tên đã gọi" \
 info "dòng combo chốt khi chưa có bản ghi" \
 	"SELECT COUNT(*) FROM settlements
 	  WHERE token_note LIKE '%chưa biết đích nào đã phục vụ combo%' AND settled_at >= $SINCE;"
-if bang_co combos; then
+if bang_co combo_models; then
 	check "combo không có model nào" \
-		"SELECT COUNT(*) FROM combos c WHERE NOT EXISTS (SELECT 1 FROM combo_targets t WHERE t.combo_id = c.id);"
-	check "combo trỏ tới một combo con không còn" \
-		"SELECT COUNT(*) FROM combo_targets t
-		  WHERE t.kind = 'combo' AND NOT EXISTS (SELECT 1 FROM combos c WHERE c.id = t.ref);"
+		"SELECT COUNT(*) FROM combos c WHERE NOT EXISTS (SELECT 1 FROM combo_models m WHERE m.combo_id = c.id);"
 	info "combo đang bật" \
 		"SELECT COALESCE(GROUP_CONCAT(alias, ', '), 'không') FROM (SELECT alias FROM combos WHERE enabled = 1 ORDER BY alias);"
-	info "model của combo đang bật mà 7 ngày qua chỉ có hỏng" \
-		"SELECT COALESCE(GROUP_CONCAT(cap, ', '), 'không') FROM (
-		   SELECT c.alias || '/' || d.model || ' ' || SUM(d.failed) AS cap
-		     FROM combo_target_days d JOIN combos c ON c.id = d.combo_id AND c.enabled = 1
-		    WHERE d.day >= date('now', 'localtime', '-6 days')
-		    GROUP BY d.combo_id, d.model HAVING SUM(d.ok) = 0 AND SUM(d.failed) > 0);"
 fi
 info "dòng tính theo giá lúc nhận vì model đã phục vụ chưa có giá" \
 	"SELECT COUNT(*) FROM settlements

@@ -69,8 +69,7 @@ Input, cache read, cache write and output tokens each have their own price. Open
 Pick a name such as `assistant` and put the models in order. When the first one fails or runs out of quota, the customer still gets an answer from the next one and changes nothing on their side.
 
 - **Model names only.** Which source serves the call is up to CPA, the same as calling the model directly.
-- **In order or shared out.** Split calls by weight, and put one combo inside another.
-- **Broken models stand out.** The Combos page shows each model's successes, failures, cooldown and last error.
+- **Just a name and a list.** Drag to change the order, switch it on or off in one click.
 - **Billed by the model that answered.** Failed attempts cost nothing.
 
 ## Four APIs CPA does not have

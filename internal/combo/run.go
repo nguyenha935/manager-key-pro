@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // Call là một lượt gọi model gửi sang CPA. Model luôn là tên phẳng.
@@ -67,7 +66,7 @@ type Trace interface {
 	Served(model string)
 	// Left chạy khi khách bỏ lúc đích vừa gọi còn đang chạy.
 	Left()
-	// Failed chạy khi không đích nào phục vụ được; refused là mọi đích đều bị plugin từ chối.
+	// Failed chạy khi không model nào phục vụ được; refused là mọi model đều bị plugin từ chối.
 	Failed(refused bool)
 }
 
@@ -85,36 +84,24 @@ type Request struct {
 }
 
 type run struct {
-	store *Store
-	book  *Book
-	root  *Combo
+	combo *Combo
 	ctx   context.Context
 	req   Request
 	host  Host
 	trace Trace
 
-	visited    map[string]bool
-	dispatched map[string]bool
-	tried      int
-	refused    int
-	started    bool
-	coolest    time.Duration
-	last       error
-
-	// dispatch gọi một đích. started nói khách đã nhận byte nào từ đích ấy chưa.
+	// dispatch gọi một model. started nói khách đã nhận byte nào từ model ấy chưa.
 	dispatch func(*Call) (started bool, err error)
 }
 
 // newRun nhận cả combo vừa bị tắt: CPA chỉ gọi tới đây sau khi model.route đã nhận tên, và lượt đã
 // nhận thì chạy cho xong.
 func (s *Store) newRun(ctx context.Context, req Request, host Host, trace Trace) (*run, error) {
-	b := s.Book()
-	root, ok := b.Find(BaseName(req.Model))
+	c, ok := s.Book().Find(BaseName(req.Model))
 	if !ok {
 		return nil, &Error{Status: http.StatusBadGateway, Message: "no model route matched executor request"}
 	}
-	return &run{store: s, book: b, root: root, ctx: ctx, req: req, host: host, trace: trace,
-		visited: map[string]bool{}, dispatched: map[string]bool{}}, nil
+	return &run{combo: c, ctx: ctx, req: req, host: host, trace: trace}, nil
 }
 
 // Execute chạy combo cho lượt gọi không phải luồng.
@@ -136,7 +123,7 @@ func (s *Store) Execute(req Request, host Host, trace Trace) (Reply, error) {
 		out = Reply{StatusCode: reply.StatusCode, Headers: reply.Headers, Body: renameModel(reply.Body, req.Model)}
 		return false, nil
 	}
-	return out, r.all(false)
+	return out, r.serve(false)
 }
 
 func hostStatus(model string, status int, body []byte) string {
@@ -151,108 +138,69 @@ func hostStatus(model string, status int, body []byte) string {
 	return text
 }
 
-// all đi hết combo rồi kết luận.
-func (r *run) all(stream bool) error {
-	served, err := r.visit(r.root, stream)
-	if served {
-		return nil
-	}
-	if r.started {
-		return err
-	}
-	allRefused := r.tried > 0 && r.refused == r.tried && r.coolest == 0
-	r.trace.Failed(allRefused)
-	switch {
-	case err != nil:
-		return err
-	case r.last == nil && r.coolest > 0:
-		return allCooling(r.root.Alias, r.coolest)
-	case allRefused:
-		return r.last
-	}
-	return unavailable(r.root.Alias, r.last)
-}
-
-func (r *run) visit(c *Combo, stream bool) (bool, error) {
-	if c == nil || r.visited[c.ID] {
-		return false, nil
-	}
-	r.visited[c.ID] = true
-	tried := map[string]bool{}
-	for {
+// serve thử từng model theo thứ tự cho tới khi một model trả lời khách. Khách đã nhận byte đầu, hoặc
+// đã bỏ, thì dừng ở đó.
+func (r *run) serve(stream bool) error {
+	var (
+		last, wrong error
+		refused     int
+		tried       = map[string]bool{}
+	)
+	for _, m := range r.combo.Models {
+		model := withLevel(m, r.req.Model)
+		if tried[model] {
+			continue
+		}
+		tried[model] = true
 		if r.ctx.Err() != nil {
-			return false, errClosing
+			return r.fail(errClosing)
 		}
-		t, ok, skipped := r.store.state.pick(c, tried)
-		for _, s := range skipped {
-			tried[s.target.key()] = true
-			if r.coolest == 0 || s.wait < r.coolest {
-				r.coolest = s.wait
-			}
-			r.store.stats.skip(c, s.target)
+		if r.host.Gone() {
+			return r.fail(errGone)
 		}
-		if !ok {
-			return false, nil
+		r.trace.Trying(model)
+		started, err := r.dispatch(&Call{
+			EntryProtocol: r.req.EntryProtocol, ExitProtocol: r.req.ExitProtocol,
+			Model: model, Stream: stream, Body: bodyFor(r.req.Body, model),
+			Headers: r.req.Headers, Query: r.req.Query, Alt: r.req.Alt, CallerScope: r.req.CallerScope,
+		})
+		switch {
+		case r.ctx.Err() != nil:
+			err = errClosing
+		case err == nil:
+			return nil
+		case r.host.Gone():
+			err = errGone
 		}
-		tried[t.key()] = true
-		var (
-			served bool
-			err    error
-		)
-		if t.Kind == KindCombo {
-			served, err = r.visit(r.book.byID[t.child], stream)
-		} else {
-			served, err = r.try(c, t, stream)
+		if started {
+			return err
 		}
-		if served || err != nil {
-			return served, err
+		if err == errGone {
+			r.trace.Left()
 		}
+		if err == errClosing || err == errGone {
+			return r.fail(err)
+		}
+		if r.trace.Refused() {
+			refused++
+		} else if wrong == nil && badRequest(err) {
+			wrong = err
+		}
+		last = err
 	}
+	if refused == len(tried) {
+		r.trace.Failed(true)
+		return last
+	}
+	if wrong != nil {
+		return r.fail(wrong)
+	}
+	return r.fail(unavailable(r.combo.Alias, last))
 }
 
-func (r *run) try(c *Combo, t Target, stream bool) (bool, error) {
-	model := withLevel(t.Model, r.req.Model)
-	if r.dispatched[model] {
-		return false, nil
-	}
-	if r.host.Gone() {
-		return false, errGone
-	}
-	r.dispatched[model] = true
-	r.tried++
-	r.trace.Trying(model)
-	started, err := r.dispatch(&Call{
-		EntryProtocol: r.req.EntryProtocol, ExitProtocol: r.req.ExitProtocol,
-		Model: model, Stream: stream, Body: bodyFor(r.req.Body, model),
-		Headers: r.req.Headers, Query: r.req.Query, Alt: r.req.Alt, CallerScope: r.req.CallerScope,
-	})
-	r.started = r.started || started
-	if r.ctx.Err() != nil {
-		return false, errClosing
-	}
-	if err == nil {
-		r.store.stats.ok(c, t)
-		return true, nil
-	}
-	if r.host.Gone() {
-		r.trace.Left()
-		return false, errGone
-	}
-	refused := r.trace.Refused()
-	v := judge(err, refused)
-	if refused {
-		r.refused++
-	} else {
-		r.store.stats.fail(c, t, statusOf(err), err.Error())
-	}
-	if v == nextAndCool {
-		r.store.state.cool(c, t)
-	}
-	if started || v == stop {
-		return false, err
-	}
-	r.last = err
-	return false, nil
+func (r *run) fail(err error) error {
+	r.trace.Failed(false)
+	return err
 }
 
 // withLevel chuyển hậu tố mức suy luận khách gửi sang đích; đích tự khai hậu tố thì đích thắng.
