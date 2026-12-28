@@ -50,20 +50,19 @@ liệu request. Tiền chỉ có một nguồn, và khung nhìn đó là chỗ d
 
 ## Combo: nhiều lần thử, vẫn một request
 
-`internal/combo` giữ các combo và chạy chúng. Một combo là một tên gọi trỏ tới danh sách có thứ tự gồm tên model phẳng
-hoặc combo khác. Không có cột hay trường nào cho nhà cung cấp.
+`internal/combo` giữ các combo và chạy chúng. Một combo là một tên gọi trỏ tới danh sách có thứ tự gồm các tên
+model phẳng. Không có cột hay trường nào cho nhà cung cấp.
 
 1. `model.route` nhận tên combo đang bật từ ảnh chụp trong bộ nhớ (`Book`). Máy chủ hỏi hook này cho mọi request, nên nó
    không đọc cơ sở dữ liệu và không giải thân request.
 2. Request của khách vẫn qua cổng vào, giữ chỗ và chốt đúng MỘT lần. Mỗi model được thử là một `host.model.execute` hay
    `host.model.execute_stream` lồng bên trong, mang nguyên tiêu đề của khách, nên giới hạn của key và gói áp như gọi thẳng.
-3. Chỉ đổi model khi khách chưa nhận byte nào. Luật đổi model nằm ở `judge`; model bị chính plugin từ chối vì quyền của
-   key thì không cooldown.
+3. Model hỏng kiểu gì cũng sang model kế, miễn là khách chưa nhận byte nào và chưa bỏ lượt gọi. Lượt sau lại thử từ model
+   đầu: cho credential hỏng nghỉ là việc của máy chủ, combo không giữ trạng thái nào.
 4. Máy chủ không gọi hook «đã chọn credential» cho lượt do chính plugin chạy, nên cổng chọn credential luôn tự chọn cho
    lượt ấy theo đúng cách của máy chủ (`nhucpa.go`) rồi ghi lại. `ComboRun` nhớ model đang trả lời khách; dòng chốt lấy
    tên, giá và credential theo nó, kể cả khi luồng bị ngắt.
-5. Cooldown và con trỏ chia lượt chỉ ở trong bộ nhớ. Số lượt theo ngày nằm ở `combo_target_days`.
-6. Nạp nóng bản mới thì luồng combo đang chạy đi nốt ở bản cũ mà không đụng dữ liệu; chỉ tắt hẳn mới huỷ chúng.
+5. Nạp nóng bản mới thì luồng combo đang chạy đi nốt ở bản cũ mà không đụng dữ liệu; chỉ tắt hẳn mới huỷ chúng.
 
 Máy chủ chỉ hỏi lại danh sách model của plugin khi nạp lại cấu hình. Vì vậy cổng vào và danh sách `/v1/models` đọc combo
 từ kho của plugin chứ không chờ danh sách ấy.

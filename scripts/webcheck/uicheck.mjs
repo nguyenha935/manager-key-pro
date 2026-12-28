@@ -3703,89 +3703,70 @@ if (!coVong) {
   const moCombo = async () => { await page.evaluate(() => navigate('combos')); await page.waitForSelector('#combo-trang'); };
   const hop = page.locator('.overlay .dialog').last();
   const nut = chu => hop.locator('button', { hasText: new RegExp('^' + chu + '$') });
-  const dichTrongHop = () => page.evaluate(() => [...document.querySelectorAll('#cb-dich tbody tr td:nth-child(2) .mono')].map(e => e.textContent));
-  const hangCua = ten => page.evaluate(t => {
-    const tr = [...document.querySelectorAll('#combo-trang tbody tr')].find(r => r.querySelector('.cb-ten b')?.textContent === t);
-    return tr ? { bat: tr.querySelector('.toggle input').checked, dich: [...tr.querySelectorAll('.cb-dich .ten')].map(e => e.innerText.replace(/\s+/g, ' ').trim()), chu: tr.innerText.replace(/\s+/g, ' ') } : null;
+  const trongHop = () => page.evaluate(() => [...document.querySelectorAll('#cb-dich .cb-m')].map(e => e.innerText).join());
+  const hangCua = ten => page.locator('.cb-hang', { has: page.locator('.cb-ten', { hasText: new RegExp('^' + ten + '$') }) });
+  const doc = ten => page.evaluate(t => {
+    const h = [...document.querySelectorAll('.cb-hang')].find(e => e.querySelector('.cb-ten').textContent === t);
+    return h ? { bat: h.querySelector('.toggle input').checked, models: [...h.querySelectorAll('.cb-m')].map(e => e.innerText).join(), mat: [...h.querySelectorAll('.cb-m.mat')].map(e => e.innerText).join() } : null;
   }, ten);
-  const go = async ten => { await page.fill('#cb-tim', ten); await page.press('#cb-tim', 'Enter'); };
+  const tao = async (ten, ds) => {
+    await page.locator('.masthead button', { hasText: 'Tạo combo' }).click();
+    await page.waitForSelector('#cb-ten');
+    ok('mở hộp tạo là hộp trống', (await trongHop()) === '' && await page.inputValue('#cb-ten') === '');
+    await page.fill('#cb-ten', ten);
+    for (const m of ds) { await page.fill('#cb-tim', m); await page.press('#cb-tim', 'Enter'); }
+  };
+  const luu = async () => { await nut('Lưu').click(); await page.waitForFunction(() => !document.querySelector('.overlay')); };
   await page.setViewportSize({ width: 1600, height: 1100 });
   await moCombo();
-  await page.locator('.masthead button', { hasText: 'Tạo combo' }).click();
-  await page.waitForSelector('#cb-ten');
-  await page.fill('#cb-ten', 'thu-combo-con');
-  for (const m of ['thu-model-a', 'thu-model-b', 'thu-model-c']) await go(m);
-  await hop.locator('#cb-dich tbody tr').nth(2).locator('button[aria-label=up]').click();
-  ok('hộp combo: đổi chỗ thì bảng đổi theo', JSON.stringify(await dichTrongHop()) === '["thu-model-a","thu-model-c","thu-model-b"]', JSON.stringify(await dichTrongHop()));
-  ok('hộp combo: theo thứ tự thì không có ô tỷ trọng', await hop.locator('#cb-dich input').count() === 0);
-  await nut('Chia lượt').click();
-  await hop.locator('#cb-dich input').nth(0).fill('3');
+  await tao('thu-combo-a', ['thu-model-a', 'thu-model-b', 'thu-model-c']);
+  const keo = async (tu, den) => {
+    const o = await Promise.all([tu, den].map(k => hop.locator('.cb-keo').nth(k).boundingBox()));
+    await page.mouse.move(o[0].x + 8, o[0].y + 8); await page.mouse.down();
+    await page.mouse.move(o[0].x + 8, (o[0].y + o[1].y) / 2 + 8, { steps: 4 }); await page.mouse.move(o[1].x + 8, o[1].y + 8, { steps: 4 });
+    await page.mouse.up(); await page.waitForTimeout(100);
+  };
+  await keo(2, 0);
+  ok('hộp combo: kéo dòng cuối lên đầu', await trongHop() === 'thu-model-c,thu-model-a,thu-model-b', await trongHop());
+  await keo(0, 1);
+  ok('hộp combo: kéo xuống một dòng', await trongHop() === 'thu-model-a,thu-model-c,thu-model-b', await trongHop());
+  await hop.locator('.cb-keo').nth(2).focus(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
+  ok('hộp combo: phím mũi tên đổi chỗ và đi theo dòng', await trongHop() === 'thu-model-b,thu-model-a,thu-model-c', await trongHop());
   await page.screenshot({ path: `${OUT}/00k-combo-hop.png` });
-  const chonNguon = await hop.evaluate(e => e.querySelectorAll('select').length + (/nhà cung cấp|nguồn/i.test(e.innerText) ? 1 : 0));
-  ok('hộp combo: không có chỗ nào chọn nhà cung cấp', chonNguon === 0);
-  await nut('Lưu').click();
-  await page.waitForFunction(() => !document.querySelector('.overlay'));
-  const con = await hangCua('thu-combo-con');
-  ok('tạo combo: bảng hiện đúng thứ tự và tỷ trọng, đang bật', !!con && con.bat && con.dich.join() === 'thu-model-a ×3,thu-model-c ×1,thu-model-b ×1', JSON.stringify(con));
-
-  await page.locator('.masthead button', { hasText: 'Tạo combo' }).click();
-  await page.waitForSelector('#cb-ten');
-  ok('mở hộp lần nữa là hộp trống', (await dichTrongHop()).length === 0 && await page.inputValue('#cb-ten') === '');
-  await page.fill('#cb-ten', 'thu-combo-cha');
-  await go('thu-combo-con'); await go('thu-model-a');
-  await nut('Lưu').click();
-  await page.waitForFunction(() => !document.querySelector('.overlay'));
-  const cha = await hangCua('thu-combo-cha');
-  ok('combo con hiện nhãn Combo trong combo cha', !!cha && cha.dich[0] === 'thu-combo-con Combo', JSON.stringify(cha));
-  const hangCon = page.locator('#combo-trang tbody tr', { has: page.locator('.cb-ten b', { hasText: /^thu-combo-con$/ }) });
-  const hangCha = page.locator('#combo-trang tbody tr', { has: page.locator('.cb-ten b', { hasText: /^thu-combo-cha$/ }) });
-  await hangCon.locator('.toggle').click();
+  ok('hộp combo: chỉ có tên và danh sách model', await hop.evaluate(e => e.querySelectorAll('select').length === 0 && e.querySelectorAll('input').length === 2));
+  await luu();
+  const a = await doc('thu-combo-a');
+  ok('tạo combo: dòng mới đúng thứ tự, đang bật, model CPA không có thì gạch đỏ', !!a && a.bat && a.models === 'thu-model-b,thu-model-a,thu-model-c' && a.mat === a.models, JSON.stringify(a));
+  await hangCua('thu-combo-a').locator('.toggle').click();
   await page.waitForTimeout(600);
   await moCombo();
-  ok('tắt combo thì tải lại trang vẫn tắt', (await hangCua('thu-combo-con'))?.bat === false);
-  await hangCon.locator('button[aria-label=trash]').click();
-  await page.waitForSelector('.overlay');
-  ok('xoá combo đang nằm trong combo khác: nêu tên, không có nút Xoá', /thu-combo-cha/.test(await hop.innerText()) && await nut('Xoá').count() === 0);
-  await nut('Đóng').click();
+  ok('tắt combo thì tải lại trang vẫn tắt', (await doc('thu-combo-a'))?.bat === false);
 
-  /* Lượt lỗi và cooldown chỉ có khi có request thật, nên ghép chúng vào câu trả lời thật. */
-  await page.route('**/manager-key-pro/combos', async r => {
-    if (r.request().method() !== 'GET') return r.continue();
-    const than = await (await r.fetch()).json();
-    const d = (than.combos.find(c => c.alias === 'thu-combo-con') || { targets: [] }).targets;
-    than.combos.find(c => c.alias === 'thu-combo-con').enabled = true;
-    Object.assign(d[0] || {}, { missing: false, ok: 0, failed: 37, last_status: 404, last_error_at: Date.now() - 6e5, last_error: '{&#34;error&#34;:{&#34;message&#34;:&#34;model thu-model-a has been retired and this sentence keeps going so that it needs more than one line on a phone&#34;}}' });
-    Object.assign(d[1] || {}, { missing: true });
-    Object.assign(d[2] || {}, { missing: false, ok: 1284, failed: 3, cooling_seconds: 42, last_status: 429, last_error_at: Date.now(), last_error: 'rate limit' });
-    await r.fulfill({ json: than });
-  });
-  for (const rong of [1600, 430]) {
+  await tao('thu-combo-ten-dai-hon-binh-thuong', ['thu-model-a', 'thu-model-ten-rat-dai-khong-co-cho-ngat-dong-2026-12-28', 'thu-model-b', 'thu-model-c', 'thu-model-d', 'thu-model-e']);
+  await luu();
+  for (const rong of [1600, 1280, 430]) {
     await page.setViewportSize({ width: rong, height: rong === 430 ? 900 : 1100 });
     await moCombo();
     await page.waitForTimeout(300);
-    const chu = (await hangCua('thu-combo-con'))?.chu || '';
-    ok(`${rong}px: model chỉ lỗi hiện mã lỗi, model đã gỡ và cooldown được nêu`, /Chỉ lỗi 0 được · 37 lỗi 404 · 10 phút trước/.test(chu) && /CPA không còn phục vụ/.test(chu) && /Cooldown còn 42 giây 1\.284 được · 3 lỗi/.test(chu), chu);
-    const kho = await page.evaluate(() => ({
-      trang: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      bang: Math.max(...[...document.querySelectorAll('#combo-trang .tbl')].map(t => t.scrollWidth - t.clientWidth)),
-      hong: [...document.querySelectorAll('.cb-dich li.hong')].filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth; }).length,
-    }));
-    ok(`${rong}px: trang Combo không tràn ngang, dòng đỏ nằm trọn trong màn hình`, kho.trang <= 2 && kho.bang <= 1 && kho.hong === 0, JSON.stringify(kho));
+    const kho = await page.evaluate(() => {
+      const mot = e => e.getClientRects().length <= 1;
+      return { trang: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        bang: Math.max(...[...document.querySelectorAll('.cb-bang')].map(t => t.scrollWidth - t.clientWidth)),
+        gay: [...document.querySelectorAll('.cb-ten')].filter(e => e.offsetHeight > 24).length,
+        gayModel: [...document.querySelectorAll('.cb-day .cb-m i')].filter(e => !mot(e)).length };
+    });
+    ok(`${rong}px: trang Combo không tràn ngang, tên combo và tên model không gãy dòng`, kho.trang <= 2 && kho.bang <= 1 && kho.gay === 0 && (kho.gayModel === 0 || rong === 430), JSON.stringify(kho));
     if (kho.trang > 2) console.log('    phần tử tràn:', JSON.stringify(await thủPhạmTràn(page), null, 1));
     await page.screenshot({ path: `${OUT}/00l-combo-${rong}.png`, fullPage: true });
-    await hangCon.locator('button', { hasText: 'Sửa' }).click();
+    await hangCua('thu-combo-ten-dai-hon-binh-thuong').locator('button', { hasText: 'Sửa' }).click();
     await page.waitForSelector('#cb-ten');
-    const tranHop = await page.evaluate(() => {
-      const o = [...document.querySelectorAll('.overlay')].pop();
-      return { trang: document.documentElement.scrollWidth - document.documentElement.clientWidth, hop: o.scrollWidth - o.clientWidth,
-        bang: o.querySelector('.tbl').scrollWidth - o.querySelector('.tbl').clientWidth };
-    });
-    ok(`${rong}px: hộp combo không tràn ngang`, tranHop.trang <= 2 && tranHop.hop <= 2 && tranHop.bang <= 1, JSON.stringify(tranHop));
+    await page.focus('#cb-tim');
+    const tran = await page.evaluate(() => { const o = [...document.querySelectorAll('.overlay')].pop(); return [document.documentElement.scrollWidth - document.documentElement.clientWidth, o.scrollWidth - o.clientWidth]; });
+    ok(`${rong}px: hộp combo không tràn ngang`, Math.max(...tran) <= 2, JSON.stringify(tran));
     ok(`${rong}px: tên combo đã tạo thì không sửa được`, await page.evaluate(() => document.getElementById('cb-ten').readOnly));
     await page.screenshot({ path: `${OUT}/00m-combo-hop-${rong}.png`, fullPage: true });
     await page.evaluate(() => closeAllDialogs());
   }
-  await page.unroute('**/manager-key-pro/combos');
 
   await page.setViewportSize({ width: 1600, height: 1100 });
   await page.evaluate(() => { priceTab = 'gia'; priceFilter = { q: 'thu-combo', origin: '', provider: '' }; return navigate('pricing'); });
@@ -3794,13 +3775,13 @@ if (!coVong) {
   ok('bảng giá: combo nói tính theo model đã phục vụ, không có nút Đặt giá', gia.split('Combo, tính theo model đã phục vụ').length === 3 && !/Đặt giá|miễn phí/i.test(gia), gia.slice(0, 300));
   await page.evaluate(() => { priceFilter = { q: '', origin: '', provider: '' }; });
   await moCombo();
-  for (const h of [hangCha, hangCon]) {
-    await h.locator('button[aria-label=trash]').click();
+  for (const ten of ['thu-combo-a', 'thu-combo-ten-dai-hon-binh-thuong']) {
+    await hangCua(ten).locator('button', { hasText: 'Xoá' }).click();
     await page.waitForSelector('.overlay');
     await nut('Xoá').click();
     await page.waitForTimeout(600);
+    ok(`xoá ${ten}: dòng ấy biến mất`, !(await doc(ten)));
   }
-  ok('xoá combo cha rồi combo con: cả hai rời bảng', !(await hangCua('thu-combo-cha')) && !(await hangCua('thu-combo-con')));
   await page.evaluate(() => { priceTab = 'gia'; });
 }
 

@@ -7,34 +7,28 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nguyenha935/manager-key-pro/internal/store"
 )
 
 // TestLuatLuuCombo: combo sai thì không lưu, và lưu hỏng thì không đổi gì.
 func TestLuatLuuCombo(t *testing.T) {
-	s, _ := kho(t, đặt("con", Priority, "a"), đặt("cha", Priority, "con", "b"))
-	cha, _ := s.Book().Find("cha")
-	con, _ := s.Book().Find("con")
-	với := func(f func(*Combo)) Combo { c := đặt("moi", Priority, "a", "b"); f(&c); return c }
+	s := kho(t, đặt("co-san", "a", "b"))
+	cũ, _ := s.Book().Find("co-san")
+	với := func(f func(*Combo)) Combo { c := đặt("moi", "a", "b"); f(&c); return c }
 	sai := map[string]Combo{
 		"thiếu tên":           với(func(c *Combo) { c.Alias = " " }),
 		"tên có ngoặc":        với(func(c *Combo) { c.Alias = "moi(high)" }),
 		"tên có khoảng trắng": với(func(c *Combo) { c.Alias = "mo i" }),
 		"tên quá dài":         với(func(c *Combo) { c.Alias = strings.Repeat("a", maxName+1) }),
-		"trùng tên":           với(func(c *Combo) { c.Alias = "CHA" }),
+		"trùng tên":           với(func(c *Combo) { c.Alias = "CO-SAN" }),
 		"tên đang là model":   với(func(c *Combo) { c.Alias = "B" }),
-		"không model nào":     với(func(c *Combo) { c.Targets = nil }),
-		"model rỗng":          với(func(c *Combo) { c.Targets[1].Model = "" }),
-		"model trùng":         với(func(c *Combo) { c.Targets[1].Model = "A" }),
-		"cách chọn lạ":        với(func(c *Combo) { c.Strategy = "random" }),
-		"cooldown 0":          với(func(c *Combo) { c.CooldownSeconds = 0 }),
-		"cooldown quá dài":    với(func(c *Combo) { c.CooldownSeconds = maxCooldown + 1 }),
-		"tỷ trọng âm":         với(func(c *Combo) { c.Targets[0].Weight = -1 }),
-		"combo con có mức":    với(func(c *Combo) { c.Targets[0].Model = "con(high)" }),
-		"chứa chính nó":       {ID: cha.ID, Strategy: Priority, CooldownSeconds: 60, Targets: []Target{{Model: "cha"}}},
-		"vòng qua combo con":  {ID: con.ID, Strategy: Priority, CooldownSeconds: 60, Targets: []Target{{Model: "cha"}}},
+		"không model nào":     với(func(c *Combo) { c.Models = nil }),
+		"model rỗng":          với(func(c *Combo) { c.Models[1] = " " }),
+		"model trùng":         với(func(c *Combo) { c.Models[1] = "A" }),
+		"chứa combo khác":     với(func(c *Combo) { c.Models[1] = "Co-San(high)" }),
+		"chứa chính nó":       {ID: cũ.ID, Models: []string{"co-san"}},
+		"quá nhiều model":     với(func(c *Combo) { c.Models = make([]string, maxModels+1) }),
 	}
 	trước := s.Book()
 	for tên, c := range sai {
@@ -44,9 +38,6 @@ func TestLuatLuuCombo(t *testing.T) {
 	}
 	if s.Book() != trước {
 		t.Error("lưu hỏng mà bảng trong bộ nhớ đã đổi")
-	}
-	if _, err := s.Delete(con.ID); !errors.Is(err, ErrInvalid) {
-		t.Errorf("xoá combo đang nằm trong combo khác: %v", err)
 	}
 	for _, err := range []error{
 		func() error { _, err := s.Delete("khong-co"); return err }(),
@@ -59,14 +50,12 @@ func TestLuatLuuCombo(t *testing.T) {
 	}
 }
 
-// TestLuatDocLaiNhuDaLuu: mở lại từ DB ra đúng thứ đã lưu, kể cả thứ tự, và combo con đi theo mã
-// chứ không theo tên.
+// TestLuatDocLaiNhuDaLuu: mở lại từ DB ra đúng thứ đã lưu, đúng thứ tự model; xoá thì không để lại gì.
 func TestLuatDocLaiNhuDaLuu(t *testing.T) {
-	s, _ := kho(t, đặt("Con", Priority, "a"), đặt("cha", RoundRobin, "z", "con", "m(high)"))
+	s := kho(t, đặt("Xep-Sau", "a"), đặt("cha", "z", "m(high)", "m(low)"))
 	cha, _ := s.Book().Find("CHA")
 	sửa := *cha
-	sửa.Alias, sửa.Description = "tên khác bị bỏ qua", "ghi chú"
-	sửa.Targets = []Target{{Model: "m(high)", Weight: 5}, {Model: "con"}, {Model: "z"}}
+	sửa.Alias, sửa.Models = "tên khác bị bỏ qua", []string{"m(high)", " b ", "z"}
 	if _, err := s.Save(sửa); err != nil {
 		t.Fatal(err)
 	}
@@ -74,92 +63,23 @@ func TestLuatDocLaiNhuDaLuu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(mới.Book().All(), s.Book().All()) {
+	if !reflect.DeepEqual(mới.Book().All(), s.Book().All()) || len(mới.Book().All()) != 2 {
 		t.Fatalf("đọc lại %+v khác bộ nhớ %+v", mới.Book().All(), s.Book().All())
 	}
-	c, _ := mới.Book().Find("cha")
-	if c.Alias != "cha" || c.CreatedAt != cha.CreatedAt || c.Description != "ghi chú" ||
-		c.Targets[0].Model != "m(high)" || c.Targets[0].Weight != 5 || c.Targets[1].Model != "Con" || c.Targets[1].Kind != KindCombo {
+	if c, _ := mới.Book().Find("cha"); c.Alias != "cha" || c.CreatedAt != cha.CreatedAt {
 		t.Fatalf("%+v", c)
 	}
-	if got := mới.Targets("cha(low)"); !reflect.DeepEqual(got, []string{"m(high)", "a", "z"}) {
-		t.Fatalf("trải ra %v", got)
+	if got := mới.Targets("cha(low)"); !reflect.DeepEqual(got, []string{"m(high)", "b", "z"}) {
+		t.Fatalf("model %v", got)
 	}
-}
-
-// TestLuatDemLuot: mọi lượt được đếm đúng một lần dù xả lúc nào, ghi hỏng thì không mất, và số lượt
-// của combo đã xoá đi theo nó.
-func TestLuatDemLuot(t *testing.T) {
-	s, now := kho(t, đặt("combo-a", Priority, "a", "b"))
-	h := newCPA(map[string]cách{"a": {err: &Error{Status: 503, Message: "x"}}, "b": được(dữLiệu)})
-	xem := func() []TargetView {
-		t.Helper()
-		v, err := s.Views(store.Now())
-		if err != nil {
+	for _, c := range s.Book().All() {
+		if _, err := s.Delete(c.ID); err != nil {
 			t.Fatal(err)
 		}
-		return v[0].Targets
-	}
-	gọi(t, s, h, false, "combo-a")
-	if v := xem(); v[0].CoolingSeconds != 60 || v[1].CoolingSeconds != 0 {
-		t.Fatalf("cooldown trên màn hình: %+v", v)
-	}
-	gọi(t, s, h, true, "combo-a")
-	*now = now.Add(time.Minute)
-	if _, err := s.db.SQL().Exec(`ALTER TABLE combo_target_days RENAME TO tam`); err != nil {
-		t.Fatal(err)
-	}
-	gọi(t, s, h, false, "combo-a")
-	if err := s.Flush(); err == nil {
-		t.Fatal("ghi hỏng mà không báo lỗi")
-	}
-	if _, err := s.db.SQL().Exec(`ALTER TABLE tam RENAME TO combo_target_days`); err != nil {
-		t.Fatal(err)
-	}
-	v := xem()
-	if a, b := v[0].tally, v[1].tally; a.Failed != 2 || a.Skipped != 1 || a.LastStatus != 503 || a.LastError != "x" || a.LastErrorAt == 0 || b.OK != 3 {
-		t.Fatalf("a %+v, b %+v", a, b)
-	}
-	c, _ := s.Book().Find("combo-a")
-	if err := s.Purge(store.Now() + 48*time.Hour.Milliseconds()); err != nil {
-		t.Fatal(err)
-	}
-	if v := xem(); v[1].OK != 0 {
-		t.Fatalf("dọn quá hạn mà còn %+v", v[1].tally)
-	}
-	gọi(t, s, h, false, "combo-a")
-	if _, err := s.Delete(c.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Flush(); err != nil {
-		t.Fatalf("số lượt của combo vừa xoá: %v", err)
 	}
 	var n int
-	if err := s.db.SQL().QueryRow(`SELECT (SELECT COUNT(*) FROM combo_target_days) + (SELECT COUNT(*) FROM combo_targets)`).Scan(&n); err != nil || n != 0 {
+	if err := s.db.SQL().QueryRow(`SELECT (SELECT COUNT(*) FROM combos) + (SELECT COUNT(*) FROM combo_models)`).Scan(&n); err != nil || n != 0 || s.Owns("cha") {
 		t.Fatalf("combo đã xoá còn để lại %d hàng (%v)", n, err)
-	}
-}
-
-// TestLuatBatLaiXoaCooldown: sửa combo không làm mất cooldown của model vẫn còn trong đó; tắt rồi
-// bật lại thì mọi cooldown về không.
-func TestLuatBatLaiXoaCooldown(t *testing.T) {
-	s, _ := kho(t, đặt("combo-a", Priority, "a", "b"))
-	h := newCPA(map[string]cách{"a": {err: &Error{Status: 503, Message: "x"}}, "b": được(dữLiệu)})
-	gọi(t, s, h, false, "combo-a")
-	c, _ := s.Book().Find("combo-a")
-	sửa := *c
-	sửa.Targets = []Target{{Model: "c"}, {Model: "a"}, {Model: "b"}}
-	c, err := s.Save(sửa)
-	if err != nil || s.state.wait(c, c.Targets[1]) == 0 {
-		t.Fatalf("thêm một model làm mất cooldown của model đang hỏng (%v)", err)
-	}
-	for _, on := range []bool{false, true} {
-		if c, err = s.SetEnabled(c.ID, on); err != nil || c.Enabled != on {
-			t.Fatal(err)
-		}
-	}
-	if s.state.wait(c, c.Targets[1]) != 0 {
-		t.Fatal("tắt bật lại mà cooldown còn nguyên")
 	}
 }
 

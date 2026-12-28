@@ -364,19 +364,18 @@ the `truoc-v…` file.
 
 ## 4. Combos
 
-A combo is one name that points to several models. Customers call that name like any model. When the first model fails or
-runs out of quota, MKP moves on to the next one and puts the failed model on cooldown.
+A combo is one name that points to several models. Customers call that name like any model. MKP tries the first model and
+moves on to the next one when it fails, until a model answers. The next request starts from the first model again.
 
-Open **Combos**, click **Create combo**, give it a name and put the models in the order you want. It can be called as soon
-as it is saved.
+Open **Combos**, click **Create combo**, give it a name and drag the models into the order you want. It can be called as
+soon as it is saved.
 
-- **MKP moves to the next model** when a model answers 401, 402, 403, 404, 408, 429 or any status from 500, when the
-  connection drops, or when no source is left. A bad request (400, 409, 413, 422) is returned at once, because every model
-  would answer the same.
+- **The source** of each model is chosen by CPA, which also rests accounts that ran out of quota or were blocked.
 - **Once the customer has received text, there is no switching**: a stream that breaks ends with an error.
-- **If every model fails**, the customer gets 503. If every model is on cooldown, the customer gets 429.
+- **If every model fails**, the customer gets 503. If a model rejected the request itself (400, 409, 413, 422), the
+  customer gets that answer.
 - **Billing** follows the model that answered, once per request.
-- **The allowed models** of keys and plans check the combo name. Allowing `combo-a` is enough; the models inside do not
+- **The allowed models** of keys and plans check the combo name. Allowing `assistant` is enough; the models inside do not
   need to be listed.
 - **Provider and credential limits** of the key and the plan still apply to each model inside.
 - In the model lists of Codex, Claude Code and Gemini, a new combo shows up after the next time CPA reloads its config.

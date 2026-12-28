@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Error là lỗi của một lượt chạy, mang mã HTTP trả cho khách. Message giữ nguyên từng byte.
@@ -44,57 +42,17 @@ func statusOf(err error) int {
 	return 0
 }
 
-type verdict int
-
-const (
-	stop verdict = iota
-	next
-	nextAndCool
-)
-
-// judge quyết định sau một đích hỏng, khi khách VẪN CÒN đó.
-//
-// refused là chính plugin này từ chối vì quyền của key: đích không hỏng, nên không cooldown.
-func judge(err error, refused bool) verdict {
-	if refused {
-		return next
-	}
-	status, text := statusOf(err), err.Error()
-	switch {
-	case status == 0 && lostSource(text):
-		return nextAndCool
-	case status == 0, status == 499:
-		return next
-	case status >= 500:
-		return nextAndCool
-	case status == http.StatusNotFound && notPersisted(text):
-		return stop
-	case status == http.StatusBadRequest && missingProvider(text):
-		return nextAndCool
-	}
-	switch status {
-	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden,
-		http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
-		return nextAndCool
-	}
-	return stop
-}
-
-// lostSource nhận một lỗi không có mã HTTP mà câu chữ nói rõ nguồn đang hỏng: mất kết nối, hết giờ,
-// hết lượt, không còn credential.
-func lostSource(text string) bool {
-	text = strings.ToLower(text)
-	for _, sign := range []string{
-		"rate limit", "ratelimit", "too many requests", "quota", "exceed your account",
-		"auth_not_found", "auth_unavailable", "model_cooldown", "no auth available", "no active auth", "no available auth",
-		"no active account", "no available account", "account disabled", "auth disabled", "credential disabled", "credentials disabled",
-		"unknown provider", "no provider for model", "provider unavailable", "model unavailable",
-		"timed out", "timeout", "connection reset", "connection refused", "connection aborted", "broken pipe",
-		"no such host", "network is unreachable", "temporary failure", "eof",
-	} {
-		if strings.Contains(text, sign) {
-			return true
-		}
+// badRequest nói model chê chính yêu cầu của khách. Model kế vẫn được thử, nhưng khi không model nào
+// nhận thì khách phải thấy đúng lời chê ấy chứ không phải một câu "hết model".
+func badRequest(err error) bool {
+	text := err.Error()
+	switch statusOf(err) {
+	case http.StatusBadRequest:
+		return !missingProvider(text)
+	case http.StatusConflict, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	case http.StatusNotFound:
+		return notPersisted(text)
 	}
 	return false
 }
@@ -119,36 +77,20 @@ func missingProvider(text string) bool {
 
 var storeOff = regexp.MustCompile(`\bstore\b\W*(?:is\W*)?(?:set\W*)?(?:to\W*)?false\b`)
 
-// notPersisted là 404 nói về chính yêu cầu (store tắt nên không có gì để đọc lại): đích nào
-// cũng trả như vậy.
+// notPersisted là 404 nói về chính yêu cầu: store tắt nên không có gì để đọc lại.
 func notPersisted(text string) bool {
 	text = strings.ToLower(text)
 	return strings.Contains(text, "items are not persisted") || storeOff.MatchString(text)
 }
 
-func routeError(status int, code, alias, message, detail string) *Error {
-	body := map[string]any{"code": code, "message": message, "alias": alias}
-	if detail = strings.TrimSpace(detail); detail != "" {
-		body["detail"] = detail
-	}
-	raw, err := json.Marshal(map[string]any{"error": body})
+// unavailable là câu trả khách khi mọi model của combo đều hỏng.
+func unavailable(alias string, last error) *Error {
+	const code = "model_route_unavailable"
+	message := fmt.Sprintf("no available candidate for model route %q", alias)
+	raw, err := json.Marshal(map[string]any{"error": map[string]any{
+		"code": code, "message": message, "alias": alias, "detail": strings.TrimSpace(last.Error())}})
 	if err != nil {
 		raw = []byte(message)
 	}
-	return &Error{Status: status, Code: code, Message: string(raw)}
-}
-
-func unavailable(alias string, last error) *Error {
-	detail := ""
-	if last != nil {
-		detail = last.Error()
-	}
-	return routeError(http.StatusServiceUnavailable, "model_route_unavailable", alias,
-		fmt.Sprintf("no available candidate for model route %q", alias), detail)
-}
-
-func allCooling(alias string, wait time.Duration) *Error {
-	return routeError(http.StatusTooManyRequests, "model_route_cooldown", alias,
-		fmt.Sprintf("all candidates for model route %q are cooling down", alias),
-		fmt.Sprintf("retry after %d seconds", max(int(math.Ceil(wait.Seconds())), 1)))
+	return &Error{Status: http.StatusServiceUnavailable, Code: code, Message: string(raw)}
 }

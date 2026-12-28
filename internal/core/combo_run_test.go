@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -191,7 +190,7 @@ func (c *cpaThử) hostCall(method string, request any) ([]byte, error) {
 				c.mu.Lock()
 				c.khách = true
 				c.mu.Unlock()
-				return mustJSON(c.t, combo.Chunk{Done: true}), nil
+				return mustJSON(c.t, combo.Chunk{Error: "context canceled", Done: true}), nil
 			}
 			return mustJSON(c.t, combo.Chunk{Error: "status 502: đứt", Done: true}), nil
 		}
@@ -321,7 +320,7 @@ func must(raw []byte, err error) []byte {
 
 func (h *harness) đặtCombo(c combo.Combo) *combo.Combo {
 	h.t.Helper()
-	c.CooldownSeconds, c.Enabled = 60, true
+	c.Enabled = true
 	out, err := h.app.Combo.Save(c)
 	if err != nil {
 		h.t.Fatal(err)
@@ -339,7 +338,7 @@ func harnessChạyCombo(t *testing.T) *harness {
 	h.chuẩnBịRelay()
 	h.giá(modelĐích, 2_000_000, 20_000_000)
 	h.putAuth("claude:oauth:A", "a", "claude", "")
-	h.đặtCombo(combo.Combo{Alias: comboThử, Strategy: combo.Priority, Targets: []combo.Target{{Model: testModel}, {Model: modelĐích}}})
+	h.đặtCombo(combo.Combo{Alias: comboThử, Models: []string{testModel, modelĐích}})
 	h.engine.HostWait = 150 * time.Millisecond
 	t.Cleanup(h.engine.Flush)
 	return h
@@ -390,7 +389,8 @@ func luậtTiềnCombo(t *testing.T, đổi bool) {
 		{tên: "khách ngắt giữa luồng", a: với(a, hỏng(503)), b: với(b, func(d *đíchThử) { d.ngắt = true }), chỉLuồng: true,
 			phụcVụ: modelĐích, cred: credRelay, loại: "interrupted", tiền: -1, sốĐíchGọi: 2},
 		{tên: "mọi đích hỏng", a: với(a, hỏng(500)), b: với(b, hỏng(429)), phụcVụ: comboThử, loại: "released", mãTrảRa: 503, sốĐíchGọi: 2},
-		{tên: "yêu cầu sai", a: với(a, hỏng(422)), b: b, phụcVụ: comboThử, loại: "released", mãTrảRa: 422, sốĐíchGọi: 1},
+		{tên: "đích đầu chê yêu cầu", a: với(a, hỏng(422)), b: b, phụcVụ: modelĐích, cred: credRelay, loại: "served", tiền: 45_000, sốĐíchGọi: 2},
+		{tên: "yêu cầu sai với mọi đích", a: với(a, hỏng(422)), b: với(b, hỏng(500)), phụcVụ: comboThử, loại: "released", mãTrảRa: 422, sốĐíchGọi: 2},
 		{tên: "key bị chặn ở mọi đích", a: a, b: với(b, func(d *đíchThử) { d.provider = "claude"; d.cred = "claude:oauth:C" }), chỉCho: `["` + providerRelay + `"]`,
 			phụcVụ: comboThử, loại: "released", mãTrảRa: 403, mãLỗi: "provider_not_allowed", sốĐíchGọi: 2},
 		{tên: "key chỉ được dùng credential vừa hỏng", a: với(a, hỏng(500)), b: với(b, hỏng(500)),
@@ -487,20 +487,6 @@ func luậtTiềnCombo(t *testing.T, đổi bool) {
 					if muốn := c.phụcVụ; bảnGhi != "không" && c.loại != "released" && đứngTên != muốn || c.loại == "released" && đứngTên != "" {
 						t.Fatalf("log chỉ vào lượt gọi %q, muốn %q", đứngTên, muốn)
 					}
-					// Đích hỏng ở nhà cung cấp thì bị ghi lỗi, dù key bị giới hạn nguồn ra sao.
-					đếm := map[string]int64{}
-					combos, err := h.app.Combo.Views(0)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for _, v := range combos {
-						for _, đ := range v.Targets {
-							đếm[đ.Model] = đ.Failed
-						}
-					}
-					if c.a.mã >= 500 && đếm[testModel] != 1 || c.b.mã >= 500 && đếm[modelĐích] != 1 {
-						t.Fatalf("số lượt hỏng trên trang Combo: %v", đếm)
-					}
 					h.complete("r0", "canceled", 499, "context canceled")
 					if r := h.requestRow("r0"); r.ErrorCode != "client_canceled" {
 						t.Fatalf("lượt gọi thẳng bên cạnh mang mã %q", r.ErrorCode)
@@ -511,20 +497,15 @@ func luậtTiềnCombo(t *testing.T, đổi bool) {
 	}
 }
 
-// TestLuatHetDichDangCooldown: CPA báo một "lượt gọi" mang tên chính plugin khi không đích nào được
+// TestLuatBanGhiMangTenPlugin: CPA báo một "lượt gọi" mang tên chính plugin khi chưa model nào được
 // gọi. Nó không phải một lượt gọi nhà cung cấp.
-func TestLuatHetDichDangCooldown(t *testing.T) {
+func TestLuatBanGhiMangTenPlugin(t *testing.T) {
 	h := harnessChạyCombo(t)
-	hỏng := map[string]đíchThử{testModel: {cred: "claude:oauth:A", provider: "claude", mã: 500}, modelĐích: {cred: credRelay, provider: providerRelay, mã: 500}}
-	(&cpaThử{harness: h, id: "r1", bảnGhi: "trước", đích: hỏng}).chạy(comboThử, false)
-	cpa := &cpaThử{harness: h, id: "r2", bảnGhi: "trước", đích: hỏng}
-	if v := cpa.chạy(comboThử, true); v.Error.HTTPStatus != http.StatusTooManyRequests || v.Error.Code != "model_route_cooldown" || len(cpa.gọi) != 0 {
-		t.Fatalf("%+v, đã gọi %v", v.Error, cpa.gọi)
-	}
-	cpa.gửiBảnGhi(map[string]any{"Provider": "manager-key-pro", "Model": comboThử, "Alias": comboThử, "APIKey": h.keyID,
-		"ExecutorType": "plugin:manager-key-pro", "TraceID": "trace-r2", "Failed": true})
+	h.admit("r1", false, `{"messages":[]}`)
+	(&cpaThử{harness: h}).gửiBảnGhi(map[string]any{"Provider": "manager-key-pro", "Model": comboThử, "Alias": comboThử, "APIKey": h.keyID,
+		"ExecutorType": "plugin:manager-key-pro", "TraceID": "trace-r1", "Failed": true})
 	var n int
-	if err := h.db.SQL().QueryRow(`SELECT COUNT(*) FROM attempts WHERE request_id = 'r2'`).Scan(&n); err != nil || n != 0 {
+	if err := h.db.SQL().QueryRow(`SELECT COUNT(*) FROM attempts`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d lượt gọi không có thật trên log (%v)", n, err)
 	}
 }
@@ -534,7 +515,7 @@ func TestLuatHetDichDangCooldown(t *testing.T) {
 func TestLuatGiaCuaCombo(t *testing.T) {
 	h := harnessChạyCombo(t)
 	h.giá(comboThử, 999_000_000, 999_000_000)
-	h.đặtCombo(combo.Combo{Alias: "combo-la", Strategy: combo.Priority, Targets: []combo.Target{{Model: "model-chua-gia"}}})
+	h.đặtCombo(combo.Combo{Alias: "combo-la", Models: []string{"model-chua-gia"}})
 	if _, err := h.db.SQL().Exec(`INSERT INTO host_models (model, owned_by, seen_at) VALUES ('combo-la','manager-key-pro',1),('model-chua-gia','x',1);
 		INSERT INTO pricing_alias (alias, target, origin, updated_at) VALUES ('combo-la', ?, 'auto', 1)`, testModel); err != nil {
 		t.Fatal(err)

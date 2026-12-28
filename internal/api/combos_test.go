@@ -52,14 +52,9 @@ func comboApp(t *testing.T) *App {
 
 type comboTrangKiểm struct {
 	Combos []struct {
-		ID, Alias, Strategy string
-		Enabled             bool
-		Targets             []struct {
-			Kind, Model string
-			Weight      int64
-			Missing     bool
-		}
-		Parents []string
+		ID, Alias       string
+		Enabled         bool
+		Models, Missing []string
 	}
 	Error string
 }
@@ -98,19 +93,15 @@ func TestLuatTrangCombo(t *testing.T) {
 		return d
 	}
 	lưu := func(id, alias string, models ...string) string {
-		var đích []map[string]any
-		for _, m := range models {
-			đích = append(đích, map[string]any{"model": m, "weight": 1, "provider": "bị bỏ qua"})
-		}
-		raw, _ := json.Marshal(map[string]any{"id": id, "alias": alias, "strategy": "priority", "cooldown_seconds": 60, "enabled": true, "targets": đích})
+		raw, _ := json.Marshal(map[string]any{"id": id, "alias": alias, "enabled": true, "models": models})
 		return string(raw)
 	}
 
 	for tên, body := range map[string]string{
-		"trùng tên model thật":      lưu("", "Model-A", "model-b"),
-		"đích là combo plugin khác": lưu("", "moi", "cu-hai"),
-		"không model nào":           lưu("", "moi"),
-		"thân hỏng":                 `{`,
+		"trùng tên model thật":   lưu("", "Model-A", "model-b"),
+		"chứa combo plugin khác": lưu("", "moi", "cu-hai(high)"),
+		"không model nào":        lưu("", "moi"),
+		"thân hỏng":              `{`,
 	} {
 		if out := gọi(http.StatusBadRequest, "POST", "/combos", body); out.Error == "" {
 			t.Errorf("%s: không nói lý do", tên)
@@ -119,7 +110,7 @@ func TestLuatTrangCombo(t *testing.T) {
 
 	trang := gọi(200, "POST", "/combos", lưu("", "moi", "model-a", "model-la", "model-b"))
 	id := trang.id(t, "moi")
-	if c := trang.Combos[0]; !c.Enabled || c.Targets[0].Missing || !c.Targets[1].Missing {
+	if c := trang.Combos[0]; !c.Enabled || !reflect.DeepEqual(c.Missing, []string{"model-la"}) {
 		t.Fatalf("%+v", c)
 	}
 	// Với combo, đổi thứ tự là đổi nghĩa: sổ phải nói ra trọn danh sách.
@@ -127,19 +118,17 @@ func TestLuatTrangCombo(t *testing.T) {
 	if d := sổ(); d != "combo.set POST /combos: moi: model đích model-a, model-la, model-b → model-b, model-a, model-la" {
 		t.Fatalf("sổ ghi %q", d)
 	}
-	trang = gọi(200, "POST", "/combos", lưu("", "cha", "moi", "model-b"))
+	trang = gọi(200, "POST", "/combos", lưu("", "khac", "model-b"))
 
 	if _, err := app.DB.SQL().Exec(`UPDATE keys SET allowed_models = '["model-a","MOI"]'`); err != nil {
 		t.Fatal(err)
 	}
 	_, raw := call(t, app, "GET", "/combos/usage?id="+id, nil)
 	var dùng map[string]any
-	if err := json.Unmarshal(raw, &dùng); err != nil || dùng["keys"] != 1.0 || !reflect.DeepEqual(dùng["parents"], []any{"cha"}) {
+	if err := json.Unmarshal(raw, &dùng); err != nil || dùng["keys"] != 1.0 {
 		t.Fatalf("nơi dùng: %s", raw)
 	}
-	if out := gọi(400, "POST", "/combos/delete", fmt.Sprintf(`{"id":%q}`, id)); !strings.Contains(out.Error, "cha") {
-		t.Fatalf("xoá combo đang nằm trong combo khác: %q", out.Error)
-	}
+	gọi(400, "POST", "/combos", lưu("", "long-nhau", "moi"))
 	gọi(200, "POST", "/combos/enabled", fmt.Sprintf(`{"id":%q,"enabled":false}`, id))
 	if d := sổ(); !strings.HasSuffix(d, "moi: trạng thái đang bật → đang tắt") || app.Combo.Owns("moi") {
 		t.Fatalf("tắt combo: %q", d)
@@ -163,7 +152,7 @@ func TestLuatTrangCombo(t *testing.T) {
 		}
 		loại[m.Model] = m.Kind
 	}
-	if muốn := map[string]string{"model-a": "", "model-b": "", "cu-mot": "combo", "cu-hai": "combo", "moi": "combo", "cha": "combo"}; !reflect.DeepEqual(loại, muốn) {
+	if muốn := map[string]string{"model-a": "", "model-b": "", "cu-mot": "combo", "cu-hai": "combo", "moi": "combo", "khac": "combo"}; !reflect.DeepEqual(loại, muốn) {
 		t.Fatalf("danh sách chọn %v", loại)
 	}
 	_, raw = call(t, app, "GET", "/pricing/effective", nil)
@@ -186,7 +175,7 @@ func TestLuatTrangCombo(t *testing.T) {
 		t.Fatalf("bảng giá có %d combo", n)
 	}
 
-	gọi(200, "POST", "/combos/delete", fmt.Sprintf(`{"id":%q}`, trang.id(t, "cha")))
+	gọi(200, "POST", "/combos/delete", fmt.Sprintf(`{"id":%q}`, trang.id(t, "khac")))
 	gọi(200, "POST", "/combos/delete", fmt.Sprintf(`{"id":%q}`, id))
 	if d := sổ(); d != "combo.delete POST /combos/delete: moi: model-b, model-a, model-la" {
 		t.Fatalf("sổ ghi %q", d)

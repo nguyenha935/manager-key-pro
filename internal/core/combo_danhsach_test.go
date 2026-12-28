@@ -29,8 +29,7 @@ func TestLuatDanhSachCombo(t *testing.T) {
 			a.nay = đờiMới()
 			t.Cleanup(func() { a.nay.đóng(closeWait) })
 			lưu := func(alias, model string, bật bool) {
-				if _, err := a.Combo.Save(combo.Combo{Alias: alias, Strategy: combo.Priority, CooldownSeconds: 60, Enabled: bật,
-					Targets: []combo.Target{{Model: model}}}); err != nil {
+				if _, err := a.Combo.Save(combo.Combo{Alias: alias, Enabled: bật, Models: []string{model}}); err != nil {
 					t.Fatal(err)
 				}
 			}

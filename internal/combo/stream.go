@@ -129,7 +129,7 @@ func (s *Store) pump(ctx context.Context, release func(), req Request, host Host
 			tell(startup{headers: h})
 		})
 	}
-	err = r.all(true)
+	err = r.serve(true)
 }
 
 // forward chép một luồng của CPA sang khách. first chạy một lần, trước khi gửi byte đầu.
